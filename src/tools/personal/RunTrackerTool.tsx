@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
 import {
   Play,
@@ -15,15 +14,23 @@ import {
   Share2,
   Trash2,
   MapPin,
-  WifiOff,
-  Map as MapIcon,
   Trophy,
   Flame,
   Pencil,
   CheckCircle2,
   AlertCircle,
   Sparkles,
-  Flag
+  Flag,
+  Crosshair,
+  Maximize2,
+  Minimize2,
+  Volume2,
+  VolumeX,
+  Mountain,
+  Gauge,
+  Map as MapIcon,
+  Save,
+  X
 } from 'lucide-react';
 import { SharedFilePayload, ToolId } from '../../types';
 import {
@@ -32,6 +39,7 @@ import {
   writeStorage
 } from '../../utils/personalStorage';
 import { dataUrlToFile, downloadBlob, downloadDataUrl } from '../../utils/helpers';
+import { hapticTap, isNativeAndroid } from '../../utils/nativeBridge';
 import { ChainWorkflowBar } from '../../components/ChainWorkflowBar';
 
 interface RunTrackerToolProps {
@@ -42,6 +50,13 @@ interface RunTrackerToolProps {
 type SportType = 'run' | 'walk' | 'ride';
 type SubTab = 'record' | 'history' | 'story';
 type StoryTheme = 'transparent' | 'dark' | 'sunset';
+type MapLayerId = 'standard' | 'satellite' | 'dark' | 'offline';
+
+interface CachedLoc {
+  lat: number;
+  lng: number;
+  acc?: number;
+}
 
 interface GpsPoint {
   lat: number;
@@ -65,6 +80,8 @@ interface RunActivity {
   distanceMeters: number;
   avgPaceSecPerKm: number;
   avgSpeedKmh: number;
+  maxSpeedKmh?: number;
+  elevationGainM?: number;
   calories: number;
   splits: KmSplit[];
   points: GpsPoint[];
@@ -91,44 +108,51 @@ const SPORT_META: Record<
   ride: { label: 'Sepeda', icon: <Bike className="h-4 w-4" />, calPerKm: 28, maxSpeedMs: 60 }
 };
 
-// Realistic ~1.25 km loop around GBK Senayan Jakarta for indoor demo simulation
-const DEMO_LOOP_BASE: Array<[number, number]> = [
-  [-6.2185, 106.8012],
-  [-6.2181, 106.8019],
-  [-6.2178, 106.8027],
-  [-6.2176, 106.8035],
-  [-6.2178, 106.8043],
-  [-6.2182, 106.8050],
-  [-6.2189, 106.8054],
-  [-6.2197, 106.8055],
-  [-6.2204, 106.8052],
-  [-6.2210, 106.8046],
-  [-6.2214, 106.8038],
-  [-6.2215, 106.8029],
-  [-6.2212, 106.8020],
-  [-6.2207, 106.8013],
-  [-6.2200, 106.8008],
-  [-6.2192, 106.8009],
-  [-6.2185, 106.8012]
-];
-
-function interpolateDemoPoints(): GpsPoint[] {
-  const result: Array<[number, number]> = [];
-  for (let i = 0; i < DEMO_LOOP_BASE.length - 1; i++) {
-    const [aLat, aLng] = DEMO_LOOP_BASE[i];
-    const [bLat, bLng] = DEMO_LOOP_BASE[i + 1];
-    result.push([aLat, aLng]);
-    result.push([(aLat + bLat) / 2 + (Math.random() - 0.5) * 0.00004, (aLng + bLng) / 2 + (Math.random() - 0.5) * 0.00004]);
+const TILE_LAYERS: Record<
+  Exclude<MapLayerId, 'offline'>,
+  { label: string; url: string; options: L.TileLayerOptions }
+> = {
+  standard: {
+    label: 'Standar',
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    options: { maxZoom: 19 }
+  },
+  satellite: {
+    label: 'Satelit',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    options: { maxZoom: 19 }
+  },
+  dark: {
+    label: 'Gelap',
+    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    options: { maxZoom: 19, subdomains: 'abcd' }
   }
-  result.push(DEMO_LOOP_BASE[DEMO_LOOP_BASE.length - 1]);
+};
+
+// Generates a realistic ~1.2 km loop centered right around the user's real GPS location
+function generateLoopAround(centerLat: number, centerLng: number): GpsPoint[] {
+  const cosLat = Math.max(0.2, Math.cos((centerLat * Math.PI) / 180));
+  const radiusLat = 0.00175; // ~195 m
+  const radiusLng = radiusLat / cosLat;
+  const totalSteps = 32;
   const startMs = Date.now();
-  return result.map(([lat, lng], idx) => ({
-    lat,
-    lng,
-    alt: 12 + Math.sin(idx * 0.4) * 3,
-    acc: 6,
-    ts: startMs + idx * 14000
-  }));
+  const pts: GpsPoint[] = [];
+
+  for (let i = 0; i <= totalSteps; i++) {
+    const theta = (i / totalSteps) * Math.PI * 2;
+    // Slight organic oval wobble
+    const wobble = 1 + 0.14 * Math.sin(theta * 2) + 0.06 * Math.cos(theta * 3);
+    const lat = centerLat + Math.sin(theta) * radiusLat * wobble;
+    const lng = centerLng + Math.cos(theta) * radiusLng * wobble;
+    pts.push({
+      lat,
+      lng,
+      alt: 12 + Math.sin(theta * 2) * 5,
+      acc: 6,
+      ts: startMs + i * 14000
+    });
+  }
+  return pts;
 }
 
 function haversineMeters(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
@@ -142,23 +166,78 @@ function haversineMeters(a: { lat: number; lng: number }, b: { lat: number; lng:
   return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
-function computeDistanceAndSplits(points: GpsPoint[]): { distanceMeters: number; splits: KmSplit[] } {
+function computeTelemetry(points: GpsPoint[]): {
+  distanceMeters: number;
+  splits: KmSplit[];
+  elevationGainM: number;
+  maxSpeedKmh: number;
+  livePaceSecPerKm: number;
+} {
   let total = 0;
+  let elevationGainM = 0;
+  let maxSpeedKmh = 0;
   const splits: KmSplit[] = [];
   let nextKmMark = 1000;
   let splitStartTs = points[0]?.ts || Date.now();
+  let lastValidAlt: number | null = typeof points[0]?.alt === 'number' ? points[0].alt! : null;
 
   for (let i = 1; i < points.length; i++) {
-    const seg = haversineMeters(points[i - 1], points[i]);
+    const prev = points[i - 1];
+    const curr = points[i];
+    const seg = haversineMeters(prev, curr);
     total += seg;
+
+    const dtSec = (curr.ts - prev.ts) / 1000;
+    if (dtSec >= 1) {
+      const kmh = (seg / dtSec) * 3.6;
+      if (kmh > maxSpeedKmh && kmh < 90) {
+        maxSpeedKmh = kmh;
+      }
+    }
+
+    if (typeof curr.alt === 'number') {
+      if (lastValidAlt !== null) {
+        const diff = curr.alt - lastValidAlt;
+        if (diff > 1.5 && diff < 35) {
+          elevationGainM += diff;
+          lastValidAlt = curr.alt;
+        } else if (diff < -1.5) {
+          lastValidAlt = curr.alt;
+        }
+      } else {
+        lastValidAlt = curr.alt;
+      }
+    }
+
     if (total >= nextKmMark) {
-      const elapsedSec = Math.max(1, Math.round((points[i].ts - splitStartTs) / 1000));
+      const elapsedSec = Math.max(1, Math.round((curr.ts - splitStartTs) / 1000));
       splits.push({ km: nextKmMark / 1000, paceSec: elapsedSec });
       nextKmMark += 1000;
-      splitStartTs = points[i].ts;
+      splitStartTs = curr.ts;
     }
   }
-  return { distanceMeters: total, splits };
+
+  // Rolling live pace from last up to 5 points
+  let livePaceSecPerKm = 0;
+  if (points.length >= 2) {
+    const startIdx = Math.max(0, points.length - 5);
+    let recentDist = 0;
+    for (let i = startIdx + 1; i < points.length; i++) {
+      recentDist += haversineMeters(points[i - 1], points[i]);
+    }
+    const recentSec = (points[points.length - 1].ts - points[startIdx].ts) / 1000;
+    if (recentDist >= 10 && recentSec >= 2) {
+      livePaceSecPerKm = recentSec / (recentDist / 1000);
+    }
+  }
+
+  return {
+    distanceMeters: total,
+    splits,
+    elevationGainM: Math.round(elevationGainM),
+    maxSpeedKmh,
+    livePaceSecPerKm
+  };
 }
 
 function formatDuration(sec: number): string {
@@ -178,6 +257,19 @@ function formatPace(secPerKm: number): string {
   const s = Math.round(secPerKm % 60);
   if (s === 60) return `${m + 1}:00`;
   return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function speakIndonesian(text: string) {
+  try {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'id-ID';
+    utter.rate = 1.0;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // Speech optional
+  }
 }
 
 function escapeXml(str: string): string {
@@ -263,15 +355,13 @@ const OfflineRouteSvg: React.FC<{ points: GpsPoint[]; className?: string; stroke
   const end = normalized[normalized.length - 1];
 
   return (
-    <div
-      className={`flex items-center justify-center rounded-2xl bg-slate-950 p-3 ${className}`}
-    >
+    <div className={`flex items-center justify-center rounded-2xl bg-slate-950 p-3 ${className}`}>
       {normalized.length < 2 ? (
         <div className="text-center text-xs text-slate-400">
           <MapPin className="mx-auto mb-1.5 h-6 w-6 text-orange-500 opacity-80" />
           <p>Menunggu pergerakan GPS...</p>
           <p className="mt-0.5 text-[10px] text-slate-500">
-            Atau tekan "Simulasi Rute" untuk mencoba
+            Atau tekan "Simulasi" di sekitarmu
           </p>
         </div>
       ) : (
@@ -292,6 +382,34 @@ const OfflineRouteSvg: React.FC<{ points: GpsPoint[]; className?: string; stroke
   );
 };
 
+const HistoryMiniMap: React.FC<{ points: GpsPoint[]; layer: Exclude<MapLayerId, 'offline'> }> = ({
+  points,
+  layer
+}) => {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!ref.current || points.length < 2) return;
+    const map = L.map(ref.current, {
+      zoomControl: false,
+      attributionControl: false
+    });
+    const cfg = TILE_LAYERS[layer];
+    L.tileLayer(cfg.url, cfg.options).addTo(map);
+    const latLngs: Array<[number, number]> = points.map((p) => [p.lat, p.lng]);
+    const poly = L.polyline(latLngs, { color: '#F97316', weight: 5, opacity: 0.95 }).addTo(map);
+    L.circleMarker(latLngs[0], { radius: 6, color: '#fff', weight: 2, fillColor: '#22c55e', fillOpacity: 1 }).addTo(map);
+    L.circleMarker(latLngs[latLngs.length - 1], { radius: 6, color: '#fff', weight: 2, fillColor: '#f43f5e', fillOpacity: 1 }).addTo(map);
+    map.fitBounds(poly.getBounds(), { padding: [24, 24] });
+    setTimeout(() => map.invalidateSize(), 120);
+    return () => {
+      map.remove();
+    };
+  }, [points, layer]);
+
+  return <div ref={ref} className="z-0 h-52 w-full overflow-hidden rounded-2xl bg-slate-100 dark:bg-slate-950" />;
+};
+
 export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
   onContinueToTool,
   onLogActivity
@@ -306,7 +424,21 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
 
   const [tab, setTab] = useState<SubTab>('record');
   const [sport, setSport] = useState<SportType>('run');
-  const [mapMode, setMapMode] = useState<'leaflet' | 'offline'>('leaflet');
+  const [mapLayer, setMapLayer] = useState<MapLayerId>('standard');
+  const [mapExpanded, setMapExpanded] = useState(false);
+  const [autoFollow, setAutoFollow] = useState(true);
+
+  // User real location state (cached in localStorage — NO hardcoded GBK!)
+  const [userLoc, setUserLoc] = useState<CachedLoc | null>(() =>
+    readStorage<CachedLoc | null>(STORAGE_KEYS.LAST_LOC, null)
+  );
+  const [locStatus, setLocStatus] = useState<string>('Mencari lokasi GPS kamu...');
+  const [isLocating, setIsLocating] = useState(false);
+
+  // Options
+  const [voiceCoach, setVoiceCoach] = useState(true);
+  const [autoPauseEnabled, setAutoPauseEnabled] = useState(true);
+  const [isAutoPaused, setIsAutoPaused] = useState(false);
 
   // Tracking state
   const [status, setStatus] = useState<'idle' | 'recording' | 'paused'>('idle');
@@ -314,6 +446,7 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
   const [points, setPoints] = useState<GpsPoint[]>([]);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [startedAt, setStartedAt] = useState<string>('');
+  const [customTitle, setCustomTitle] = useState<string>('');
   const [lastAccuracy, setLastAccuracy] = useState<number | null>(null);
   const [gpsError, setGpsError] = useState<string>('');
   const [savedToast, setSavedToast] = useState<string>('');
@@ -321,9 +454,12 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
     readStorage<ActiveCheckpoint | null>(STORAGE_KEYS.RUN_ACTIVE, null)
   );
 
-  // Weekly goal edit
+  // History state
   const [editingGoal, setEditingGoal] = useState(false);
   const [goalDraft, setGoalDraft] = useState(String(store.weeklyGoalKm));
+  const [expandedMapId, setExpandedMapId] = useState<string | null>(null);
+  const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState('');
 
   // Story Card state
   const [selectedActivityId, setSelectedActivityId] = useState<string>('');
@@ -334,38 +470,233 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
   // Refs
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const polylineRef = useRef<L.Polyline | null>(null);
   const startMarkerRef = useRef<L.CircleMarker | null>(null);
-  const currentMarkerRef = useRef<L.CircleMarker | null>(null);
+  const userMarkerRef = useRef<L.CircleMarker | null>(null);
+  const accuracyCircleRef = useRef<L.Circle | null>(null);
   const watchIdRef = useRef<string | number | null>(null);
   const demoTimerRef = useRef<number | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const pointsRef = useRef<GpsPoint[]>([]);
   const sportRef = useRef<SportType>('run');
+  const autoFollowRef = useRef<boolean>(true);
+  const lastMoveTsRef = useRef<number>(Date.now());
+  const announcedKmRef = useRef<number>(0);
   const storyCanvasRef = useRef<HTMLCanvasElement>(null);
 
   pointsRef.current = points;
   sportRef.current = sport;
+  autoFollowRef.current = autoFollow;
 
   useEffect(() => {
     writeStorage(STORAGE_KEYS.RUNS, store);
   }, [store]);
 
-  // Select latest activity for Story tab
   useEffect(() => {
     if (!selectedActivityId && store.activities.length > 0) {
       setSelectedActivityId(store.activities[0].id);
     }
   }, [store.activities, selectedActivityId]);
 
-  // Live timer
+  const updateUserLocationMarker = (loc: CachedLoc, flyTo = false, zoom = 17) => {
+    const map = mapRef.current;
+    if (!map) return;
+    const latLng: [number, number] = [loc.lat, loc.lng];
+
+    if (!accuracyCircleRef.current) {
+      accuracyCircleRef.current = L.circle(latLng, {
+        radius: Math.max(8, Math.min(200, loc.acc || 20)),
+        color: '#3B82F6',
+        weight: 1,
+        fillColor: '#3B82F6',
+        fillOpacity: 0.14
+      }).addTo(map);
+    } else {
+      accuracyCircleRef.current.setLatLng(latLng);
+      accuracyCircleRef.current.setRadius(Math.max(8, Math.min(200, loc.acc || 20)));
+    }
+
+    if (!userMarkerRef.current) {
+      userMarkerRef.current = L.circleMarker(latLng, {
+        radius: 8,
+        color: '#FFFFFF',
+        weight: 3,
+        fillColor: '#2563EB',
+        fillOpacity: 1
+      }).addTo(map);
+    } else {
+      userMarkerRef.current.setLatLng(latLng);
+    }
+
+    if (flyTo) {
+      map.flyTo(latLng, zoom, { duration: 0.9 });
+    }
+  };
+
+  // Fetch user's real GPS position immediately on open or when tapping Recenter
+  const locateMyPosition = async (flyTo = true) => {
+    setIsLocating(true);
+    setLocStatus('Mencari lokasi GPS kamu...');
+    setGpsError('');
+    const opts = { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 };
+
+    const handleSuccess = (lat: number, lng: number, acc?: number) => {
+      const next: CachedLoc = { lat, lng, acc };
+      setUserLoc(next);
+      writeStorage(STORAGE_KEYS.LAST_LOC, next);
+      if (typeof acc === 'number') setLastAccuracy(Math.round(acc));
+      setLocStatus(typeof acc === 'number' ? `Lokasi ditemukan (±${Math.round(acc)}m)` : 'Lokasi ditemukan');
+      updateUserLocationMarker(next, flyTo, 17);
+      setIsLocating(false);
+    };
+
+    try {
+      if (isNativeAndroid()) {
+        const perm = await Geolocation.requestPermissions();
+        if (perm.location === 'denied' && perm.coarseLocation === 'denied') {
+          setGpsError('Izin lokasi ditolak. Aktifkan izin Lokasi untuk aplikasi Aura di Pengaturan HP.');
+          setLocStatus('Izin lokasi ditolak');
+          setIsLocating(false);
+          return;
+        }
+        const pos = await Geolocation.getCurrentPosition(opts);
+        handleSuccess(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
+      } else if (navigator.geolocation) {
+        await new Promise<void>((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              handleSuccess(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
+              resolve();
+            },
+            () => {
+              setLocStatus('GPS belum terkunci — aktifkan lokasi HP');
+              setIsLocating(false);
+              resolve();
+            },
+            opts
+          );
+        });
+      } else {
+        setLocStatus('Browser tidak mendukung GPS');
+        setIsLocating(false);
+      }
+    } catch {
+      setLocStatus('Gagal mengunci GPS — pastikan di area terbuka');
+      setIsLocating(false);
+    }
+  };
+
+  // Auto-locate on mount so map goes straight to user's home/area
   useEffect(() => {
-    if (status !== 'recording') return;
+    void locateMyPosition(true);
+  }, []);
+
+  // Init / Destroy Leaflet map (neutral Indonesia view ONLY if no cached location yet)
+  useEffect(() => {
+    if (tab !== 'record' || mapLayer === 'offline') {
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+        tileLayerRef.current = null;
+        polylineRef.current = null;
+        startMarkerRef.current = null;
+        userMarkerRef.current = null;
+        accuracyCircleRef.current = null;
+      }
+      return;
+    }
+    if (!mapContainerRef.current || mapRef.current) return;
+
+    const latestPt = pointsRef.current[pointsRef.current.length - 1];
+    const cached = readStorage<CachedLoc | null>(STORAGE_KEYS.LAST_LOC, null);
+    const hasKnown = Boolean(latestPt || cached);
+    const initialCenter: [number, number] = latestPt
+      ? [latestPt.lat, latestPt.lng]
+      : cached
+      ? [cached.lat, cached.lng]
+      : [-2.5, 118.0];
+    const initialZoom = hasKnown ? 17 : 5;
+
+    const map = L.map(mapContainerRef.current, {
+      center: initialCenter,
+      zoom: initialZoom,
+      zoomControl: false,
+      attributionControl: false
+    });
+
+    const cfg = TILE_LAYERS[mapLayer];
+    tileLayerRef.current = L.tileLayer(cfg.url, cfg.options).addTo(map);
+
+    polylineRef.current = L.polyline([], {
+      color: '#F97316',
+      weight: 5,
+      opacity: 0.96,
+      lineCap: 'round',
+      lineJoin: 'round'
+    }).addTo(map);
+
+    map.on('dragstart', () => {
+      setAutoFollow(false);
+    });
+
+    mapRef.current = map;
+
+    if (cached && !latestPt) {
+      updateUserLocationMarker(cached, false);
+    }
+
+    setTimeout(() => map.invalidateSize(), 160);
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      tileLayerRef.current = null;
+      polylineRef.current = null;
+      startMarkerRef.current = null;
+      userMarkerRef.current = null;
+      accuracyCircleRef.current = null;
+    };
+  }, [tab, mapLayer === 'offline']);
+
+  // Hot-swap Leaflet tile layer when switching Standar / Satelit / Gelap
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || mapLayer === 'offline') return;
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+    }
+    const cfg = TILE_LAYERS[mapLayer];
+    tileLayerRef.current = L.tileLayer(cfg.url, cfg.options).addTo(map);
+    tileLayerRef.current.bringToBack();
+  }, [mapLayer]);
+
+  // Resize Leaflet smoothly when expanding/collapsing map
+  useEffect(() => {
+    if (mapRef.current) {
+      setTimeout(() => mapRef.current?.invalidateSize(), 220);
+    }
+  }, [mapExpanded]);
+
+  // Live timer + auto-pause detection
+  useEffect(() => {
+    if (status !== 'recording') {
+      setIsAutoPaused(false);
+      return;
+    }
     const id = window.setInterval(() => {
+      if (autoPauseEnabled && !isDemoMode && pointsRef.current.length > 1) {
+        const idleMs = Date.now() - lastMoveTsRef.current;
+        if (idleMs > 10000) {
+          setIsAutoPaused(true);
+          return;
+        }
+      }
+      setIsAutoPaused(false);
       setElapsedSec((prev) => prev + 1);
     }, 1000);
     return () => window.clearInterval(id);
-  }, [status]);
+  }, [status, autoPauseEnabled, isDemoMode]);
 
   // Auto-checkpoint active session to localStorage
   useEffect(() => {
@@ -379,56 +710,6 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
       writeStorage(STORAGE_KEYS.RUN_ACTIVE, checkpoint);
     }
   }, [points, elapsedSec, status, sport, startedAt, isDemoMode]);
-
-  // Init / Destroy Leaflet map when tab==='record' && mapMode==='leaflet'
-  useEffect(() => {
-    if (tab !== 'record' || mapMode !== 'leaflet') {
-      if (mapRef.current) {
-        mapRef.current.remove();
-        mapRef.current = null;
-        polylineRef.current = null;
-        startMarkerRef.current = null;
-        currentMarkerRef.current = null;
-      }
-      return;
-    }
-    if (!mapContainerRef.current || mapRef.current) return;
-
-    const initialCenter: [number, number] =
-      pointsRef.current.length > 0
-        ? [pointsRef.current[pointsRef.current.length - 1].lat, pointsRef.current[pointsRef.current.length - 1].lng]
-        : [-6.2185, 106.8012];
-
-    const map = L.map(mapContainerRef.current, {
-      center: initialCenter,
-      zoom: 16,
-      zoomControl: false,
-      attributionControl: false
-    });
-
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19
-    }).addTo(map);
-
-    polylineRef.current = L.polyline([], {
-      color: '#F97316',
-      weight: 5,
-      opacity: 0.95,
-      lineCap: 'round',
-      lineJoin: 'round'
-    }).addTo(map);
-
-    mapRef.current = map;
-    setTimeout(() => map.invalidateSize(), 150);
-
-    return () => {
-      map.remove();
-      mapRef.current = null;
-      polylineRef.current = null;
-      startMarkerRef.current = null;
-      currentMarkerRef.current = null;
-    };
-  }, [tab, mapMode]);
 
   // Sync GPS points onto Leaflet map
   useEffect(() => {
@@ -455,21 +736,49 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
         startMarkerRef.current.setLatLng(first);
       }
 
-      if (!currentMarkerRef.current) {
-        currentMarkerRef.current = L.circleMarker(last, {
-          radius: 8,
-          color: '#FFFFFF',
-          weight: 3,
-          fillColor: '#F97316',
-          fillOpacity: 1
-        }).addTo(map);
-      } else {
-        currentMarkerRef.current.setLatLng(last);
-      }
-
-      map.panTo(last, { animate: true });
+      updateUserLocationMarker(
+        { lat: last[0], lng: last[1], acc: points[points.length - 1].acc },
+        autoFollowRef.current,
+        Math.max(map.getZoom(), 16)
+      );
     }
-  }, [points, tab, mapMode]);
+  }, [points, tab, mapLayer]);
+
+  const liveStats = useMemo(() => {
+    const { distanceMeters, splits, elevationGainM, maxSpeedKmh, livePaceSecPerKm } =
+      computeTelemetry(points);
+    const distKm = distanceMeters / 1000;
+    const avgPaceSecPerKm = distKm > 0.02 ? elapsedSec / distKm : 0;
+    const avgSpeedKmh = elapsedSec > 0 ? distKm / (elapsedSec / 3600) : 0;
+    const calories = Math.round(distKm * SPORT_META[sport].calPerKm);
+    return {
+      distanceMeters,
+      distKm,
+      splits,
+      elevationGainM,
+      maxSpeedKmh,
+      livePaceSecPerKm,
+      avgPaceSecPerKm,
+      avgSpeedKmh,
+      calories
+    };
+  }, [points, elapsedSec, sport]);
+
+  // Voice Coach announcement per completed kilometer split
+  useEffect(() => {
+    if (status !== 'recording' || !voiceCoach) return;
+    const completed = liveStats.splits.length;
+    if (completed > announcedKmRef.current) {
+      const latest = liveStats.splits[completed - 1];
+      announcedKmRef.current = completed;
+      const mins = Math.floor(latest.paceSec / 60);
+      const secs = latest.paceSec % 60;
+      void hapticTap('medium');
+      speakIndonesian(
+        `Kilometer ${latest.km} selesai. Pace ${mins} menit ${secs} detik per kilometer.`
+      );
+    }
+  }, [liveStats.splits, status, voiceCoach]);
 
   // Cleanup GPS watch, demo interval & wake lock on unmount
   useEffect(() => {
@@ -478,7 +787,7 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
       if (demoTimerRef.current !== null) {
         window.clearInterval(demoTimerRef.current);
       }
-      releaseWakeLock();
+      void releaseWakeLock();
     };
   }, []);
 
@@ -491,7 +800,7 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
         wakeLockRef.current = await nav.wakeLock.request('screen');
       }
     } catch {
-      // Wake Lock optional
+      // Optional
     }
   };
 
@@ -500,7 +809,7 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
       await wakeLockRef.current?.release();
       wakeLockRef.current = null;
     } catch {
-      // Ignore
+      // Optional
     }
   };
 
@@ -508,7 +817,7 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
     const wid = watchIdRef.current;
     watchIdRef.current = null;
     if (wid === null) return;
-    if (Capacitor.isNativePlatform() && typeof wid === 'string') {
+    if (isNativeAndroid() && typeof wid === 'string') {
       Geolocation.clearWatch({ id: wid }).catch(() => {});
     } else if (typeof wid === 'number' && navigator.geolocation) {
       navigator.geolocation.clearWatch(wid);
@@ -520,8 +829,14 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
       setLastAccuracy(Math.round(pt.acc));
     }
 
+    setUserLoc({ lat: pt.lat, lng: pt.lng, acc: pt.acc });
+    writeStorage(STORAGE_KEYS.LAST_LOC, { lat: pt.lat, lng: pt.lng, acc: pt.acc });
+
     setPoints((prev) => {
-      if (prev.length === 0) return [pt];
+      if (prev.length === 0) {
+        lastMoveTsRef.current = Date.now();
+        return [pt];
+      }
       if (typeof pt.acc === 'number' && pt.acc > 45) return prev;
       const last = prev[prev.length - 1];
       const dist = haversineMeters(last, pt);
@@ -529,6 +844,8 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
       const dtSec = Math.max(0.5, (pt.ts - last.ts) / 1000);
       const speedMs = dist / dtSec;
       if (speedMs > SPORT_META[sportRef.current].maxSpeedMs) return prev;
+      lastMoveTsRef.current = Date.now();
+      setIsAutoPaused(false);
       return [...prev, pt];
     });
   };
@@ -537,7 +854,7 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
     setGpsError('');
     const opts = { enableHighAccuracy: true, timeout: 15000, maximumAge: 1000 };
 
-    if (Capacitor.isNativePlatform()) {
+    if (isNativeAndroid()) {
       try {
         const perm = await Geolocation.requestPermissions();
         if (perm.location === 'denied' && perm.coarseLocation === 'denied') {
@@ -568,7 +885,7 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
       }
     } else {
       if (!navigator.geolocation) {
-        setGpsError('Browser ini tidak mendukung GPS. Gunakan mode Simulasi Rute untuk mencoba.');
+        setGpsError('Browser ini tidak mendukung GPS. Gunakan Simulasi Rute untuk mencoba.');
         return false;
       }
       const id = navigator.geolocation.watchPosition(
@@ -597,28 +914,35 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
   };
 
   const handleStart = async () => {
+    void hapticTap('medium');
     setSavedToast('');
     setResumePrompt(null);
     setIsDemoMode(false);
+    setAutoFollow(true);
+    announcedKmRef.current = 0;
+    lastMoveTsRef.current = Date.now();
     setPoints([]);
     setElapsedSec(0);
     setStartedAt(new Date().toISOString());
     setStatus('recording');
-    await requestWakeLock();
-    const ok = await startGpsWatch();
-    if (!ok) {
-      // Keep status recording only if we want retry, else idle
+    if (voiceCoach) {
+      speakIndonesian(`Tracking ${SPORT_META[sport].label} dimulai.`);
     }
+    await requestWakeLock();
+    await startGpsWatch();
   };
 
   const handleResumeCheckpoint = async () => {
     if (!resumePrompt) return;
+    void hapticTap('light');
     setSport(resumePrompt.sport);
     setPoints(resumePrompt.points);
     setElapsedSec(resumePrompt.elapsedSec);
     setStartedAt(resumePrompt.startedAt);
     setResumePrompt(null);
     setIsDemoMode(false);
+    setAutoFollow(true);
+    lastMoveTsRef.current = Date.now();
     setStatus('recording');
     await requestWakeLock();
     await startGpsWatch();
@@ -630,16 +954,19 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
   };
 
   const handlePause = () => {
+    void hapticTap('light');
     stopGpsWatch();
     if (demoTimerRef.current !== null) {
       window.clearInterval(demoTimerRef.current);
       demoTimerRef.current = null;
     }
-    releaseWakeLock();
+    void releaseWakeLock();
     setStatus('paused');
   };
 
   const handleResume = async () => {
+    void hapticTap('light');
+    lastMoveTsRef.current = Date.now();
     setStatus('recording');
     await requestWakeLock();
     if (!isDemoMode) {
@@ -648,18 +975,24 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
   };
 
   const handleSimulateDemo = () => {
+    void hapticTap('light');
     stopGpsWatch();
     if (demoTimerRef.current !== null) window.clearInterval(demoTimerRef.current);
     setGpsError('');
     setSavedToast('');
     setResumePrompt(null);
     setIsDemoMode(true);
+    setAutoFollow(true);
+    announcedKmRef.current = 0;
     setPoints([]);
     setElapsedSec(0);
     setStartedAt(new Date().toISOString());
     setStatus('recording');
 
-    const demoPoints = interpolateDemoPoints();
+    // Center demo loop directly on user's real/cached GPS position!
+    const baseLat = userLoc?.lat ?? -6.2;
+    const baseLng = userLoc?.lng ?? 106.8166;
+    const demoPoints = generateLoopAround(baseLat, baseLng);
     let idx = 0;
     setPoints([demoPoints[0]]);
     setLastAccuracy(6);
@@ -681,36 +1014,30 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
   };
 
   const handleCancel = () => {
+    void hapticTap('medium');
     stopGpsWatch();
     if (demoTimerRef.current !== null) {
       window.clearInterval(demoTimerRef.current);
       demoTimerRef.current = null;
     }
-    releaseWakeLock();
+    void releaseWakeLock();
     localStorage.removeItem(STORAGE_KEYS.RUN_ACTIVE);
     setStatus('idle');
     setIsDemoMode(false);
     setPoints([]);
     setElapsedSec(0);
     setGpsError('');
+    setIsAutoPaused(false);
   };
 
-  const liveStats = useMemo(() => {
-    const { distanceMeters, splits } = computeDistanceAndSplits(points);
-    const distKm = distanceMeters / 1000;
-    const avgPaceSecPerKm = distKm > 0.02 ? elapsedSec / distKm : 0;
-    const avgSpeedKmh = elapsedSec > 0 ? distKm / (elapsedSec / 3600) : 0;
-    const calories = Math.round(distKm * SPORT_META[sport].calPerKm);
-    return { distanceMeters, distKm, splits, avgPaceSecPerKm, avgSpeedKmh, calories };
-  }, [points, elapsedSec, sport]);
-
   const handleFinishAndSave = () => {
+    void hapticTap('heavy');
     stopGpsWatch();
     if (demoTimerRef.current !== null) {
       window.clearInterval(demoTimerRef.current);
       demoTimerRef.current = null;
     }
-    releaseWakeLock();
+    void releaseWakeLock();
     localStorage.removeItem(STORAGE_KEYS.RUN_ACTIVE);
 
     if (points.length < 2) {
@@ -722,15 +1049,18 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
     const now = new Date();
     const hour = now.getHours();
     const timeLabel = hour < 11 ? 'Pagi' : hour < 15 ? 'Siang' : hour < 18 ? 'Sore' : 'Malam';
+    const defaultTitle = `${SPORT_META[sport].label} ${timeLabel}${isDemoMode ? ' (Simulasi)' : ''}`;
     const activity: RunActivity = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       sport,
-      title: `${SPORT_META[sport].label} ${timeLabel}${isDemoMode ? ' (Simulasi)' : ''}`,
+      title: customTitle.trim() || defaultTitle,
       startedAt: startedAt || now.toISOString(),
       durationSec: Math.max(1, elapsedSec),
       distanceMeters: liveStats.distanceMeters,
       avgPaceSecPerKm: liveStats.avgPaceSecPerKm,
       avgSpeedKmh: liveStats.avgSpeedKmh,
+      maxSpeedKmh: liveStats.maxSpeedKmh,
+      elevationGainM: liveStats.elevationGainM,
       calories: liveStats.calories,
       splits: liveStats.splits,
       points
@@ -741,16 +1071,38 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
       activities: [activity, ...prev.activities]
     }));
     setSelectedActivityId(activity.id);
+    setCustomTitle('');
     setStatus('idle');
     setIsDemoMode(false);
     setPoints([]);
     setElapsedSec(0);
-    setSavedToast(`Aktivitas "${activity.title}" (${(activity.distanceMeters / 1000).toFixed(2)} km) tersimpan!`);
+    setSavedToast(
+      `Aktivitas "${activity.title}" (${(activity.distanceMeters / 1000).toFixed(2)} km) tersimpan!`
+    );
+    if (voiceCoach) {
+      speakIndonesian(
+        `Selesai! Total jarak ${(activity.distanceMeters / 1000).toFixed(2)} kilometer.`
+      );
+    }
     onLogActivity('Simpan Aura Run GPS', activity.title);
     setTab('story');
   };
 
+  const handleSaveEditedTitle = (id: string) => {
+    const trimmed = titleDraft.trim();
+    if (!trimmed) {
+      setEditingTitleId(null);
+      return;
+    }
+    setStore((prev) => ({
+      ...prev,
+      activities: prev.activities.map((a) => (a.id === id ? { ...a, title: trimmed } : a))
+    }));
+    setEditingTitleId(null);
+  };
+
   const handleDeleteActivity = (id: string) => {
+    void hapticTap('light');
     setStore((prev) => {
       const next = prev.activities.filter((a) => a.id !== id);
       if (selectedActivityId === id) {
@@ -768,7 +1120,6 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
     onLogActivity('Export GPX Aura Run', `${slug}.gpx`);
   };
 
-  // Summary metrics
   const weeklyMetrics = useMemo(() => {
     const sevenDaysAgo = Date.now() - 7 * 86400000;
     const weekKm = store.activities
@@ -781,7 +1132,8 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
     const bestPace = store.activities
       .filter((a) => a.distanceMeters >= 500 && a.avgPaceSecPerKm > 0)
       .reduce((min, a) => (min === 0 || a.avgPaceSecPerKm < min ? a.avgPaceSecPerKm : min), 0);
-    const pct = store.weeklyGoalKm > 0 ? Math.min(100, Math.round((weekKm / store.weeklyGoalKm) * 100)) : 0;
+    const pct =
+      store.weeklyGoalKm > 0 ? Math.min(100, Math.round((weekKm / store.weeklyGoalKm) * 100)) : 0;
     return { weekKm, longestKm, bestPace, pct };
   }, [store]);
 
@@ -802,7 +1154,6 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
     canvas.height = H;
     ctx.clearRect(0, 0, W, H);
 
-    // Background theme
     if (storyTheme === 'dark') {
       const grad = ctx.createLinearGradient(0, 0, W, H);
       grad.addColorStop(0, '#090D16');
@@ -821,9 +1172,9 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
 
     const accentColor = storyTheme === 'sunset' ? '#FDE68A' : '#F97316';
     const textMain = '#FFFFFF';
-    const textMuted = storyTheme === 'transparent' ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.68)';
+    const textMuted =
+      storyTheme === 'transparent' ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.68)';
 
-    // Subtle shadow for transparent PNG legibility over photos
     if (storyTheme === 'transparent') {
       ctx.shadowColor = 'rgba(0,0,0,0.65)';
       ctx.shadowBlur = 18;
@@ -832,14 +1183,13 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
       ctx.shadowBlur = 0;
     }
 
-    // Header brand badge
     ctx.textAlign = 'center';
     ctx.fillStyle = accentColor;
     ctx.font = '800 34px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.fillText('AURA RUN  •  BY JUXXX', W / 2, 230);
 
     ctx.fillStyle = textMain;
-    ctx.font = '800 62px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.font = '800 60px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.fillText(activeStoryActivity.title.toUpperCase(), W / 2, 325);
 
     const dateStr = new Date(activeStoryActivity.startedAt).toLocaleDateString('id-ID', {
@@ -852,13 +1202,10 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
     ctx.font = '600 34px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.fillText(dateStr, W / 2, 385);
 
-    // Draw GPS Route Silhouette
     const routePts = normalizeRouteCoords(activeStoryActivity.points, 820, 620, 50);
     if (routePts.length >= 2) {
       ctx.save();
       ctx.translate((W - 820) / 2, 470);
-
-      // Soft glow
       ctx.shadowColor = accentColor;
       ctx.shadowBlur = 26;
       ctx.strokeStyle = accentColor;
@@ -872,13 +1219,11 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
       });
       ctx.stroke();
 
-      // Inner bright core
       ctx.shadowBlur = 0;
       ctx.strokeStyle = '#FFFFFF';
       ctx.lineWidth = 5;
       ctx.stroke();
 
-      // Start & Finish markers
       const st = routePts[0];
       const en = routePts[routePts.length - 1];
       ctx.fillStyle = '#22C55E';
@@ -889,11 +1234,9 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
       ctx.beginPath();
       ctx.arc(en.x, en.y, 16, 0, Math.PI * 2);
       ctx.fill();
-
       ctx.restore();
     }
 
-    // Main Distance Metric
     ctx.textAlign = 'center';
     ctx.fillStyle = textMuted;
     ctx.font = '700 34px "Plus Jakarta Sans", system-ui, sans-serif';
@@ -907,7 +1250,6 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
     ctx.font = '800 52px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.fillText('KILOMETER', W / 2, 1440);
 
-    // Sub metrics row
     const stats = [
       { label: 'WAKTU', value: formatDuration(activeStoryActivity.durationSec) },
       { label: 'PACE /KM', value: formatPace(activeStoryActivity.avgPaceSecPerKm) },
@@ -926,10 +1268,20 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
       ctx.fillText(st.value, cx, 1665);
     });
 
-    // Footer watermark
+    const elevLabel =
+      typeof activeStoryActivity.elevationGainM === 'number' &&
+      activeStoryActivity.elevationGainM > 0
+        ? `  •  +${activeStoryActivity.elevationGainM}m ELEV`
+        : '';
     ctx.fillStyle = textMuted;
     ctx.font = '600 28px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(SPORT_META[activeStoryActivity.sport].label.toUpperCase() + '  •  100% LOCAL GPS TRACKER', W / 2, 1805);
+    ctx.fillText(
+      SPORT_META[activeStoryActivity.sport].label.toUpperCase() +
+        elevLabel +
+        '  •  100% LOCAL GPS',
+      W / 2,
+      1805
+    );
 
     const url = canvas.toDataURL('image/png');
     setStoryPreviewUrl(url);
@@ -941,13 +1293,17 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
   }, [tab, activeStoryActivity, storyTheme]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Top Sub Tabs */}
       <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
         {(
           [
             { id: 'record', label: 'Rekam Live', icon: <MapPin className="h-4 w-4" /> },
-            { id: 'history', label: `Riwayat (${store.activities.length})`, icon: <Trophy className="h-4 w-4" /> },
+            {
+              id: 'history',
+              label: `Riwayat (${store.activities.length})`,
+              icon: <Trophy className="h-4 w-4" />
+            },
             { id: 'story', label: 'Kartu Story', icon: <Share2 className="h-4 w-4" /> }
           ] as const
         ).map((t) => (
@@ -976,16 +1332,17 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
 
       {/* ==================== TAB 1: RECORD LIVE ==================== */}
       {tab === 'record' && (
-        <div className="space-y-5">
+        <div className="space-y-4">
           {/* Resume checkpoint alert */}
           {resumePrompt && status === 'idle' && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs dark:border-amber-500/40 dark:bg-amber-950/30">
               <div>
                 <p className="font-extrabold text-amber-900 dark:text-amber-200">
-                  Ditemukan sesi sebelumnya yang belum selesai
+                  Sesi belum selesai ditemukan
                 </p>
                 <p className="text-amber-700 dark:text-amber-300">
-                  {SPORT_META[resumePrompt.sport].label} • {formatDuration(resumePrompt.elapsedSec)} • {resumePrompt.points.length} titik GPS
+                  {SPORT_META[resumePrompt.sport].label} • {formatDuration(resumePrompt.elapsedSec)} •{' '}
+                  {resumePrompt.points.length} titik GPS
                 </p>
               </div>
               <div className="flex gap-2">
@@ -1007,16 +1364,16 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
             </div>
           )}
 
-          {/* Sport Picker + Map Mode Toggle */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex gap-2">
+          {/* Sport Picker + Voice Coach & Auto-Pause */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex gap-1.5">
               {(['run', 'walk', 'ride'] as SportType[]).map((s) => (
                 <button
                   key={s}
                   type="button"
                   disabled={status !== 'idle'}
                   onClick={() => setSport(s)}
-                  className={`inline-flex items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-bold transition disabled:opacity-60 ${
+                  className={`inline-flex items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-bold transition disabled:opacity-60 ${
                     sport === s
                       ? 'bg-slate-900 text-white shadow-sm dark:bg-orange-500'
                       : 'border border-slate-200 bg-white text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
@@ -1028,54 +1385,133 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setMapMode((m) => (m === 'leaflet' ? 'offline' : 'leaflet'))}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
-            >
-              {mapMode === 'leaflet' ? (
-                <>
-                  <WifiOff className="h-3.5 w-3.5" /> Mode Offline Track
-                </>
-              ) : (
-                <>
-                  <MapIcon className="h-3.5 w-3.5" /> Peta Live (OSM)
-                </>
-              )}
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setVoiceCoach((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-[11px] font-bold ${
+                  voiceCoach
+                    ? 'border-orange-300 bg-orange-50 text-orange-700 dark:border-orange-500/40 dark:bg-orange-950/40 dark:text-orange-300'
+                    : 'border-slate-200 bg-white text-slate-500 dark:border-slate-800 dark:bg-slate-900'
+                }`}
+                title="Voice Coach Bahasa Indonesia tiap KM"
+              >
+                {voiceCoach ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                <span>Suara</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAutoPauseEnabled((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-[11px] font-bold ${
+                  autoPauseEnabled
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300'
+                    : 'border-slate-200 bg-white text-slate-500 dark:border-slate-800 dark:bg-slate-900'
+                }`}
+                title="Otomatis jeda timer saat berhenti > 10 detik"
+              >
+                <span>Auto-Pause</span>
+              </button>
+            </div>
           </div>
 
-          {/* Map / Offline Track Canvas */}
+          {/* Map Layer Switcher */}
+          <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
+            {(
+              [
+                { id: 'standard', label: 'Standar' },
+                { id: 'satellite', label: 'Satelit' },
+                { id: 'dark', label: 'Gelap' },
+                { id: 'offline', label: 'Offline' }
+              ] as const
+            ).map((layer) => (
+              <button
+                key={layer.id}
+                type="button"
+                onClick={() => setMapLayer(layer.id)}
+                className={`shrink-0 rounded-full px-3.5 py-1.5 text-[11px] font-bold transition ${
+                  mapLayer === layer.id
+                    ? 'bg-orange-500 text-white shadow-2xs'
+                    : 'border border-slate-200 bg-white text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                }`}
+              >
+                {layer.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Interactive Map / Offline Track Canvas */}
           <div className="relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white p-2 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
-            {mapMode === 'leaflet' ? (
+            {mapLayer !== 'offline' ? (
               <div
                 ref={mapContainerRef}
-                className="z-0 h-64 w-full overflow-hidden rounded-2xl bg-slate-100 sm:h-80 dark:bg-slate-950"
+                className={`z-0 w-full overflow-hidden rounded-2xl bg-slate-100 transition-all duration-200 dark:bg-slate-950 ${
+                  mapExpanded ? 'h-[62vh]' : 'h-72 sm:h-80'
+                }`}
               />
             ) : (
-              <OfflineRouteSvg points={points} className="h-64 w-full sm:h-80" />
+              <OfflineRouteSvg
+                points={points}
+                className={`w-full transition-all duration-200 ${
+                  mapExpanded ? 'h-[62vh]' : 'h-72 sm:h-80'
+                }`}
+              />
             )}
 
             {/* Floating GPS status badge */}
-            <div className="pointer-events-none absolute left-4 top-4 z-[400] inline-flex items-center gap-1.5 rounded-full bg-slate-950/80 px-3 py-1 text-[11px] font-bold text-white backdrop-blur-sm">
+            <div className="pointer-events-none absolute left-4 top-4 z-[400] inline-flex max-w-[70%] items-center gap-1.5 rounded-full bg-slate-950/80 px-3 py-1.5 text-[11px] font-bold text-white backdrop-blur-sm">
               <span
-                className={`h-2 w-2 rounded-full ${
-                  status === 'recording'
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  isAutoPaused
+                    ? 'bg-amber-400'
+                    : status === 'recording'
                     ? 'animate-pulse bg-emerald-400'
                     : status === 'paused'
                     ? 'bg-amber-400'
-                    : 'bg-slate-400'
+                    : userLoc
+                    ? 'bg-sky-400'
+                    : 'animate-pulse bg-slate-400'
                 }`}
               />
-              <span>
+              <span className="truncate">
                 {isDemoMode
-                  ? 'Mode Simulasi'
-                  : lastAccuracy !== null
-                  ? `GPS ±${lastAccuracy}m`
-                  : Capacitor.isNativePlatform()
-                  ? 'GPS Native Siap'
-                  : 'GPS Web Siap'}
+                  ? 'Simulasi di Lokasimu'
+                  : isAutoPaused
+                  ? 'Auto-Pause (Berhenti)'
+                  : status === 'recording'
+                  ? lastAccuracy !== null
+                    ? `Merekam • ±${lastAccuracy}m`
+                    : 'Merekam GPS...'
+                  : locStatus}
               </span>
+            </div>
+
+            {/* Floating Map Controls (Bottom Right) */}
+            <div className="absolute bottom-4 right-4 z-[400] flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => setMapExpanded((v) => !v)}
+                className="flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-200/80 bg-white/95 text-slate-800 shadow-md backdrop-blur-sm active:scale-95 dark:border-slate-700 dark:bg-slate-900/95 dark:text-white"
+                title={mapExpanded ? 'Perkecil Peta' : 'Perbesar Peta'}
+              >
+                {mapExpanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void hapticTap('light');
+                  setAutoFollow(true);
+                  void locateMyPosition(true);
+                }}
+                className={`flex h-10 w-10 items-center justify-center rounded-2xl border shadow-md backdrop-blur-sm active:scale-95 ${
+                  autoFollow
+                    ? 'border-blue-500 bg-blue-600 text-white'
+                    : 'border-slate-200/80 bg-white/95 text-slate-800 dark:border-slate-700 dark:bg-slate-900/95 dark:text-white'
+                }`}
+                title="Pusatkan ke Lokasiku"
+              >
+                <Crosshair className={`h-4 w-4 ${isLocating ? 'animate-spin' : ''}`} />
+              </button>
             </div>
           </div>
 
@@ -1088,7 +1524,7 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
 
           {/* Live Metrics Card */}
           <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-2xs sm:p-6 dark:border-slate-800 dark:bg-slate-900">
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               <div className="col-span-2 rounded-2xl bg-gradient-to-br from-orange-500 to-rose-600 p-4 text-center text-white sm:col-span-1">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-orange-100">
                   Jarak Tempuh
@@ -1109,33 +1545,56 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
                 <p className="mt-1 font-mono text-2xl font-extrabold text-slate-900 dark:text-white">
                   {formatPace(liveStats.avgPaceSecPerKm)}
                 </p>
-                <p className="text-[10px] text-slate-400">min / km</p>
+                <p className="text-[10px] text-slate-400">
+                  Live: {formatPace(liveStats.livePaceSecPerKm)}
+                </p>
               </div>
             </div>
 
-            <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
-              <div className="rounded-xl border border-slate-100 py-2 dark:border-slate-800">
+            <div className="mt-3 grid grid-cols-4 gap-2 text-center text-xs">
+              <div className="rounded-xl border border-slate-100 px-1 py-2 dark:border-slate-800">
                 <span className="block text-[10px] text-slate-400">Kecepatan</span>
-                <strong className="font-mono text-slate-800 dark:text-slate-100">
-                  {liveStats.avgSpeedKmh.toFixed(1)} km/j
+                <strong className="font-mono text-[11px] text-slate-800 sm:text-xs dark:text-slate-100">
+                  {liveStats.avgSpeedKmh.toFixed(1)}
                 </strong>
               </div>
-              <div className="rounded-xl border border-slate-100 py-2 dark:border-slate-800">
+              <div className="rounded-xl border border-slate-100 px-1 py-2 dark:border-slate-800">
+                <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-400">
+                  <Gauge className="h-2.5 w-2.5" /> Maks
+                </span>
+                <strong className="block font-mono text-[11px] text-slate-800 sm:text-xs dark:text-slate-100">
+                  {liveStats.maxSpeedKmh.toFixed(1)}
+                </strong>
+              </div>
+              <div className="rounded-xl border border-slate-100 px-1 py-2 dark:border-slate-800">
+                <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-400">
+                  <Mountain className="h-2.5 w-2.5" /> Elev
+                </span>
+                <strong className="block font-mono text-[11px] text-slate-800 sm:text-xs dark:text-slate-100">
+                  +{liveStats.elevationGainM}m
+                </strong>
+              </div>
+              <div className="rounded-xl border border-slate-100 px-1 py-2 dark:border-slate-800">
                 <span className="block text-[10px] text-slate-400">Kalori</span>
-                <strong className="font-mono text-slate-800 dark:text-slate-100">
-                  {liveStats.calories} kcal
-                </strong>
-              </div>
-              <div className="rounded-xl border border-slate-100 py-2 dark:border-slate-800">
-                <span className="block text-[10px] text-slate-400">Titik GPS</span>
-                <strong className="font-mono text-slate-800 dark:text-slate-100">
-                  {points.length}
+                <strong className="font-mono text-[11px] text-slate-800 sm:text-xs dark:text-slate-100">
+                  {liveStats.calories}
                 </strong>
               </div>
             </div>
+
+            {/* Optional custom title while recording/paused */}
+            {status !== 'idle' && (
+              <input
+                type="text"
+                value={customTitle}
+                onChange={(e) => setCustomTitle(e.target.value)}
+                placeholder="Nama aktivitas opsional (misal: Lari Sore Komplek)..."
+                className="mt-4 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-900 focus:border-orange-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              />
+            )}
 
             {/* Action Buttons */}
-            <div className="mt-5 flex flex-wrap justify-center gap-3">
+            <div className="mt-4 flex flex-wrap justify-center gap-3">
               {status === 'idle' && (
                 <>
                   <button
@@ -1152,7 +1611,7 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
                     className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-xs font-bold text-slate-700 hover:border-orange-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
                     <Sparkles className="h-4 w-4 text-orange-500" />
-                    <span>Simulasi Rute</span>
+                    <span>Simulasi</span>
                   </button>
                 </>
               )}
@@ -1214,7 +1673,6 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
       {/* ==================== TAB 2: HISTORY & WEEKLY GOAL ==================== */}
       {tab === 'history' && (
         <div className="space-y-5">
-          {/* Weekly Goal Card */}
           <div className="rounded-3xl bg-gradient-to-br from-orange-500 via-rose-500 to-pink-600 p-6 text-white shadow-md">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -1270,7 +1728,6 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
             </div>
           </div>
 
-          {/* Personal Bests */}
           <div className="grid grid-cols-3 gap-3">
             <div className="rounded-2xl border border-slate-200/80 bg-white p-4 text-center dark:border-slate-800 dark:bg-slate-900">
               <Trophy className="mx-auto h-4 w-4 text-amber-500" />
@@ -1295,105 +1752,166 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
             </div>
           </div>
 
-          {/* Activities List */}
           {store.activities.length === 0 ? (
             <div className="rounded-3xl border border-dashed border-slate-300 bg-white/70 p-10 text-center dark:border-slate-700 dark:bg-slate-900/40">
               <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
                 Belum ada aktivitas tersimpan
               </p>
               <p className="mt-1 text-xs text-slate-400">
-                Buka tab Rekam Live lalu tekan Mulai atau Simulasi Rute.
+                Buka tab Rekam Live lalu tekan Mulai atau Simulasi.
               </p>
             </div>
           ) : (
             <div className="space-y-4">
-              {store.activities.map((act) => (
-                <div
-                  key={act.id}
-                  className="min-w-0 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-slate-900"
-                >
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                    <OfflineRouteSvg points={act.points} className="h-32 w-full shrink-0 sm:w-44" />
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2.5 py-0.5 text-[10px] font-extrabold text-orange-700 dark:bg-orange-950/60 dark:text-orange-300">
-                            {SPORT_META[act.sport].icon}
-                            {SPORT_META[act.sport].label}
-                          </span>
-                          <h3 className="mt-1 truncate text-base font-extrabold text-slate-900 dark:text-white">
-                            {act.title}
-                          </h3>
-                          <p className="text-[11px] text-slate-500">
-                            {new Date(act.startedAt).toLocaleString('id-ID', {
-                              day: 'numeric',
-                              month: 'short',
-                              year: 'numeric',
-                              hour: '2-digit',
-                              minute: '2-digit'
-                            })}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteActivity(act.id)}
-                          className="rounded-xl p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-2 text-xs">
-                        <div>
-                          <span className="block text-[10px] text-slate-400">Jarak</span>
-                          <strong>{(act.distanceMeters / 1000).toFixed(2)} km</strong>
-                        </div>
-                        <div>
-                          <span className="block text-[10px] text-slate-400">Waktu</span>
-                          <strong>{formatDuration(act.durationSec)}</strong>
-                        </div>
-                        <div>
-                          <span className="block text-[10px] text-slate-400">Pace</span>
-                          <strong>{formatPace(act.avgPaceSecPerKm)} /km</strong>
-                        </div>
-                      </div>
-
-                      {act.splits.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {act.splits.map((sp) => (
-                            <span
-                              key={sp.km}
-                              className="rounded-lg bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                            >
-                              KM {sp.km}: {formatPace(sp.paceSec)}
+              {store.activities.map((act) => {
+                const isExpanded = expandedMapId === act.id;
+                const isEditingTitle = editingTitleId === act.id;
+                return (
+                  <div
+                    key={act.id}
+                    className="min-w-0 space-y-3 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                      <OfflineRouteSvg points={act.points} className="h-32 w-full shrink-0 sm:w-44" />
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2.5 py-0.5 text-[10px] font-extrabold text-orange-700 dark:bg-orange-950/60 dark:text-orange-300">
+                              {SPORT_META[act.sport].icon}
+                              {SPORT_META[act.sport].label}
                             </span>
-                          ))}
-                        </div>
-                      )}
 
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedActivityId(act.id);
-                            setTab('story');
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-orange-600"
-                        >
-                          <Share2 className="h-3.5 w-3.5" /> Kartu Story
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleExportGpx(act)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-700 hover:border-orange-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                        >
-                          <Download className="h-3.5 w-3.5" /> Export .GPX
-                        </button>
+                            {isEditingTitle ? (
+                              <div className="mt-1.5 flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={titleDraft}
+                                  onChange={(e) => setTitleDraft(e.target.value)}
+                                  className="min-w-0 flex-1 rounded-lg border border-orange-400 bg-slate-50 px-2.5 py-1 text-xs font-bold dark:bg-slate-800 dark:text-white"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveEditedTitle(act.id)}
+                                  className="rounded-lg bg-orange-500 p-1.5 text-white"
+                                >
+                                  <Save className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingTitleId(null)}
+                                  className="rounded-lg bg-slate-200 p-1.5 text-slate-600 dark:bg-slate-700 dark:text-slate-300"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="mt-1 flex items-center gap-1.5">
+                                <h3 className="truncate text-base font-extrabold text-slate-900 dark:text-white">
+                                  {act.title}
+                                </h3>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingTitleId(act.id);
+                                    setTitleDraft(act.title);
+                                  }}
+                                  className="shrink-0 rounded-lg p-1 text-slate-400 hover:text-orange-500"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            )}
+
+                            <p className="text-[11px] text-slate-500">
+                              {new Date(act.startedAt).toLocaleString('id-ID', {
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit'
+                              })}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteActivity(act.id)}
+                            className="shrink-0 rounded-xl p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-2 text-xs">
+                          <div>
+                            <span className="block text-[10px] text-slate-400">Jarak</span>
+                            <strong>{(act.distanceMeters / 1000).toFixed(2)} km</strong>
+                          </div>
+                          <div>
+                            <span className="block text-[10px] text-slate-400">Waktu</span>
+                            <strong>{formatDuration(act.durationSec)}</strong>
+                          </div>
+                          <div>
+                            <span className="block text-[10px] text-slate-400">Pace</span>
+                            <strong>{formatPace(act.avgPaceSecPerKm)}</strong>
+                          </div>
+                          <div>
+                            <span className="block text-[10px] text-slate-400">Elev</span>
+                            <strong>+{act.elevationGainM || 0}m</strong>
+                          </div>
+                        </div>
+
+                        {act.splits.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {act.splits.map((sp) => (
+                              <span
+                                key={sp.km}
+                                className="rounded-lg bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                              >
+                                KM {sp.km}: {formatPace(sp.paceSec)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedMapId(isExpanded ? null : act.id)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:border-orange-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                          >
+                            <MapIcon className="h-3.5 w-3.5" />
+                            {isExpanded ? 'Tutup Peta' : 'Lihat Peta'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedActivityId(act.id);
+                              setTab('story');
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-orange-600"
+                          >
+                            <Share2 className="h-3.5 w-3.5" /> Kartu Story
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleExportGpx(act)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:border-orange-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                          >
+                            <Download className="h-3.5 w-3.5" /> .GPX
+                          </button>
+                        </div>
                       </div>
                     </div>
+
+                    {isExpanded && (
+                      <HistoryMiniMap
+                        points={act.points}
+                        layer={mapLayer === 'offline' ? 'standard' : mapLayer}
+                      />
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -1423,10 +1941,7 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
                     storyTheme === 'transparent' ? 'bg-checkerboard' : ''
                   }`}
                 >
-                  <canvas
-                    ref={storyCanvasRef}
-                    className="block h-auto w-full"
-                  />
+                  <canvas ref={storyCanvasRef} className="block h-auto w-full" />
                 </div>
               </div>
 
@@ -1488,14 +2003,24 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
                     type="button"
                     onClick={() => {
                       if (storyPreviewUrl && storyFile) {
+                        void hapticTap('medium');
                         downloadDataUrl(storyPreviewUrl, storyFile.name);
-                        onLogActivity('Unduh Kartu Story Aura Run', storyFile.name);
+                        onLogActivity('Bagikan Kartu Story Aura Run', storyFile.name);
                       }
                     }}
                     className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-orange-500 to-rose-600 py-3.5 text-xs font-extrabold text-white shadow-md hover:opacity-95"
                   >
-                    <Download className="h-4 w-4" />
-                    <span>Unduh PNG Story (1080×1920)</span>
+                    {isNativeAndroid() ? (
+                      <>
+                        <Share2 className="h-4 w-4" />
+                        <span>Bagikan / Simpan Story PNG</span>
+                      </>
+                    ) : (
+                      <>
+                        <Download className="h-4 w-4" />
+                        <span>Unduh PNG Story (1080×1920)</span>
+                      </>
+                    )}
                   </button>
                 </div>
 
@@ -1516,4 +2041,3 @@ export const RunTrackerTool: React.FC<RunTrackerToolProps> = ({
     </div>
   );
 };
-

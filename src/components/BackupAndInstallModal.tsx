@@ -83,7 +83,7 @@ export const BackupAndInstallModal: React.FC<BackupAndInstallModalProps> = ({
               Aplikasi Personal & Backup Data
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Aura By Juxxx v2.5 • 28-in-1 Local-First App
+              Aura By Juxxx v2.6 • 28-in-1 Local-First App
             </p>
           </div>
           <button

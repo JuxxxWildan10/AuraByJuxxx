@@ -1,3 +1,5 @@
+import { downloadBlob } from './helpers';
+
 export const STORAGE_KEYS = {
   VAULT: 'aura-v2-vault',
   EXPENSES: 'aura-v2-expenses',
@@ -5,6 +7,7 @@ export const STORAGE_KEYS = {
   LIFE: 'aura-v2-life',
   RUNS: 'aura-v2-runs',
   RUN_ACTIVE: 'aura-v2-run-active',
+  LAST_LOC: 'aura-v2-last-loc',
   PINNED: 'auratools-pinned',
   THEME: 'auratools-theme'
 } as const;
@@ -81,14 +84,7 @@ export function exportAllPersonalData(): BackupPayload {
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: 'application/json'
   });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `aura-backup-${getTodayKey()}.json`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  downloadBlob(blob, `aura-backup-${getTodayKey()}.json`);
 
   return payload;
 }

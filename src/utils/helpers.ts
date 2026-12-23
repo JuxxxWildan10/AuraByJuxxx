@@ -1,4 +1,5 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { isNativeAndroid, shareOrDownloadBase64 } from './nativeBridge';
 
 export function formatBytes(bytes: number, decimals = 1): string {
   if (bytes === 0) return '0 B';
@@ -9,24 +10,44 @@ export function formatBytes(bytes: number, decimals = 1): string {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
 }
 
-export function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
+function triggerAnchorDownload(href: string, filename: string, revoke = false) {
   const a = document.createElement('a');
-  a.href = url;
+  a.href = href;
   a.download = filename;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 3000);
+  if (revoke) {
+    setTimeout(() => URL.revokeObjectURL(href), 3000);
+  }
+}
+
+export function downloadBlob(blob: Blob, filename: string) {
+  if (isNativeAndroid()) {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (result) {
+        void shareOrDownloadBase64(result, filename);
+      }
+    };
+    reader.onerror = () => {
+      const url = URL.createObjectURL(blob);
+      triggerAnchorDownload(url, filename, true);
+    };
+    reader.readAsDataURL(blob);
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  triggerAnchorDownload(url, filename, true);
 }
 
 export function downloadDataUrl(dataUrl: string, filename: string) {
-  const a = document.createElement('a');
-  a.href = dataUrl;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
+  if (isNativeAndroid()) {
+    void shareOrDownloadBase64(dataUrl, filename);
+    return;
+  }
+  triggerAnchorDownload(dataUrl, filename, false);
 }
 
 export async function dataUrlToFile(

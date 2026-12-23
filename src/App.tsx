@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { App as CapApp } from '@capacitor/app';
 import {
   Search,
   ShieldCheck,
@@ -43,6 +44,7 @@ import {
   formatRupiah,
   getPersonalSummary
 } from './utils/personalStorage';
+import { isNativeAndroid, syncNativeStatusBar } from './utils/nativeBridge';
 
 // Personal & Daily OS Tools
 import { RunTrackerTool } from './tools/personal/RunTrackerTool';
@@ -107,6 +109,16 @@ export function App() {
   const [isCmdOpen, setIsCmdOpen] = useState<boolean>(false);
   const [isAppModalOpen, setIsAppModalOpen] = useState<boolean>(false);
   const [copiedShareUrl, setCopiedShareUrl] = useState<boolean>(false);
+  const [exitToast, setExitToast] = useState<boolean>(false);
+
+  const isCmdOpenRef = useRef(isCmdOpen);
+  const isAppModalOpenRef = useRef(isAppModalOpen);
+  const activeToolIdRef = useRef(activeToolId);
+  const lastBackPressRef = useRef<number>(0);
+
+  isCmdOpenRef.current = isCmdOpen;
+  isAppModalOpenRef.current = isAppModalOpen;
+  activeToolIdRef.current = activeToolId;
 
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -143,7 +155,46 @@ export function App() {
       root.classList.remove('dark');
       localStorage.setItem(STORAGE_KEYS.THEME, 'light');
     }
+    void syncNativeStatusBar(darkMode);
   }, [darkMode]);
+
+  // Native Android hardware Back button handling
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    let removeListener: (() => void) | undefined;
+
+    CapApp.addListener('backButton', () => {
+      if (isCmdOpenRef.current) {
+        setIsCmdOpen(false);
+        return;
+      }
+      if (isAppModalOpenRef.current) {
+        setIsAppModalOpen(false);
+        return;
+      }
+      if (activeToolIdRef.current) {
+        setActiveToolId(null);
+        setSharedFile(null);
+        return;
+      }
+      const now = Date.now();
+      if (now - lastBackPressRef.current < 2000) {
+        void CapApp.exitApp();
+      } else {
+        lastBackPressRef.current = now;
+        setExitToast(true);
+        setTimeout(() => setExitToast(false), 2000);
+      }
+    }).then((handle) => {
+      removeListener = () => {
+        void handle.remove();
+      };
+    });
+
+    return () => {
+      removeListener?.();
+    };
+  }, []);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.PINNED, JSON.stringify(pinnedIds));
@@ -620,7 +671,7 @@ export function App() {
               <div className="max-w-3xl space-y-3">
                 <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200/80 bg-indigo-50/80 px-3 py-1 text-[11px] font-bold text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-950/60 dark:text-indigo-300">
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>Aura By Juxxx v2.5 • 28-in-1 Android APK & Offline App</span>
+                  <span>Aura By Juxxx v2.6 • 28-in-1 Android APK & Offline App</span>
                 </div>
                 <h1 className="text-xl font-extrabold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
                   Satu Aplikasi Personal untuk{' '}
@@ -932,7 +983,7 @@ export function App() {
       <footer className="hidden border-t border-slate-200/70 bg-white/60 py-6 text-center text-xs text-slate-500 md:block dark:border-slate-800/80 dark:bg-slate-900/40 dark:text-slate-400">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 sm:flex-row sm:px-6 lg:px-8">
           <p className="font-semibold">
-            <strong className="text-slate-800 dark:text-slate-200">Aura By Juxxx v2.5</strong> — 28-in-1 Personal Super App (Android APK & Offline)
+            <strong className="text-slate-800 dark:text-slate-200">Aura By Juxxx v2.6</strong> — 28-in-1 Personal Super App (Android APK & Offline)
           </p>
           <p>
             Tekan <kbd className="rounded border px-1.5 py-0.5 font-mono text-[10px]">Ctrl + K</kbd> untuk membuka Command Palette kapan saja
@@ -972,6 +1023,13 @@ export function App() {
         onClose={() => setIsCmdOpen(false)}
         onSelectTool={(id) => handleOpenTool(id)}
       />
+
+      {/* Android Exit Confirmation Toast */}
+      {exitToast && (
+        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-full bg-slate-900/95 px-4 py-2 text-xs font-bold text-white shadow-lg backdrop-blur-sm">
+          Tekan sekali lagi untuk keluar
+        </div>
+      )}
 
       {/* Backup & Install PWA Modal */}
       <BackupAndInstallModal
