@@ -21,6 +21,12 @@ import {
   Table,
   Globe,
   KeyRound,
+  NotebookPen,
+  Wallet,
+  Timer,
+  CalendarCheck2,
+  Code2,
+  EyeOff,
   Wrench
 } from 'lucide-react';
 
@@ -31,6 +37,18 @@ interface ToolIconProps {
 
 export const ToolIcon: React.FC<ToolIconProps> = ({ name, className = 'w-5 h-5' }) => {
   switch (name) {
+    case 'NotebookPen':
+      return <NotebookPen className={className} />;
+    case 'Wallet':
+      return <Wallet className={className} />;
+    case 'Timer':
+      return <Timer className={className} />;
+    case 'CalendarCheck2':
+      return <CalendarCheck2 className={className} />;
+    case 'Code2':
+      return <Code2 className={className} />;
+    case 'EyeOff':
+      return <EyeOff className={className} />;
     case 'Sparkles':
       return <Sparkles className={className} />;
     case 'Eraser':
@@ -77,4 +95,3 @@ export const ToolIcon: React.FC<ToolIconProps> = ({ name, className = 'w-5 h-5' 
       return <Wrench className={className} />;
   }
 };
-

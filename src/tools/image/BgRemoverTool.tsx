@@ -5,7 +5,10 @@ import {
   Pipette,
   Sparkles,
   CheckCircle2,
-  UserCheck
+  UserCheck,
+  Cpu,
+  Zap,
+  AlertCircle
 } from 'lucide-react';
 import { SharedFilePayload, ToolId } from '../../types';
 import {
@@ -20,6 +23,8 @@ interface BgRemoverToolProps {
   onContinueToTool: (targetToolId: ToolId, payload: SharedFilePayload) => void;
   onLogActivity: (action: string, fileName: string) => void;
 }
+
+type RemovalMode = 'fast' | 'ai';
 
 const BACKDROP_PRESETS = [
   { id: 'transparent', label: 'Transparan (PNG)', color: 'transparent' },
@@ -40,6 +45,12 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
   const [resultUrl, setResultUrl] = useState<string>('');
   const [resultFile, setResultFile] = useState<File | null>(null);
 
+  const [mode, setMode] = useState<RemovalMode>('fast');
+  const [aiCutoutUrl, setAiCutoutUrl] = useState<string>('');
+  const [aiProgress, setAiProgress] = useState<number>(0);
+  const [aiStatus, setAiStatus] = useState<string>('');
+  const [aiError, setAiError] = useState<string>('');
+
   const [tolerance, setTolerance] = useState<number>(38);
   const [feather, setFeather] = useState<number>(2);
   const [backdropColor, setBackdropColor] = useState<string>('transparent');
@@ -49,7 +60,6 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const previewCanvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     if (sharedFile && sharedFile.kind === 'image') {
@@ -60,20 +70,91 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
   const handleLoadFile = (file: File) => {
     setSourceFile(file);
     setSampledBgRgb(null);
+    setAiCutoutUrl('');
+    setAiError('');
+    setAiProgress(0);
+    setAiStatus('');
     const url = URL.createObjectURL(file);
     setSourceUrl(url);
   };
 
   useEffect(() => {
-    if (sourceUrl) {
+    if (!sourceUrl) return;
+    if (mode === 'fast') {
       processBackgroundRemoval();
+    } else if (aiCutoutUrl) {
+      compositeCutoutOntoBackdrop(aiCutoutUrl);
     }
-  }, [sourceUrl, tolerance, feather, backdropColor, sampledBgRgb]);
+  }, [sourceUrl, mode, tolerance, feather, backdropColor, sampledBgRgb, aiCutoutUrl]);
+
+  const compositeCutoutOntoBackdrop = async (cutoutUrl: string) => {
+    if (!sourceFile) return;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = cutoutUrl;
+    await new Promise((resolve) => {
+      img.onload = resolve;
+    });
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = img.width;
+    outCanvas.height = img.height;
+    const outCtx = outCanvas.getContext('2d')!;
+    if (backdropColor !== 'transparent') {
+      outCtx.fillStyle = backdropColor;
+      outCtx.fillRect(0, 0, img.width, img.height);
+    }
+    outCtx.drawImage(img, 0, 0);
+
+    const outDataUrl = outCanvas.toDataURL('image/png');
+    setResultUrl(outDataUrl);
+    const baseName = sourceFile.name.replace(/\.[^/.]+$/, '');
+    const outFile = await dataUrlToFile(outDataUrl, `${baseName}-ai-nobg.png`, 'image/png');
+    setResultFile(outFile);
+  };
+
+  const runAiPrecisionRemoval = async () => {
+    if (!sourceFile) return;
+    setIsProcessing(true);
+    setAiError('');
+    setAiProgress(5);
+    setAiStatus('Memuat model AI Neural Segmentation...');
+
+    try {
+      const { removeBackground } = await import('@imgly/background-removal');
+      const blob = await removeBackground(sourceFile, {
+        progress: (key: string, current: number, total: number) => {
+          if (total > 0) {
+            const pct = Math.min(98, Math.round((current / total) * 100));
+            setAiProgress(pct);
+            setAiStatus(
+              key.includes('fetch')
+                ? `Mengunduh model AI (${pct}%)...`
+                : `Memotong subjek dengan AI (${pct}%)...`
+            );
+          }
+        }
+      });
+
+      const url = URL.createObjectURL(blob);
+      setAiCutoutUrl(url);
+      await compositeCutoutOntoBackdrop(url);
+      setAiProgress(100);
+      setAiStatus('Selesai! Subjek terpotong presisi dengan AI.');
+      onLogActivity('AI Precision Background Remover', sourceFile.name);
+    } catch {
+      setAiError(
+        'Gagal memuat model AI (pastikan internet aktif saat pertama kali mengunduh model AI ke browser). Kamu tetap bisa memakai Mode Cepat secara offline.'
+      );
+      setAiStatus('');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
 
   /**
    * Smart Border-Seeded Flood-Fill + Edge Alpha Feathering Matting
-   * Automatically detects background color from corners (or user eyedropper click)
-   * and segments foreground subject cleanly.
+   * Fast instant mode for solid/studio backgrounds (works 100% offline).
    */
   const processBackgroundRemoval = async () => {
     if (!sourceUrl || !sourceFile) return;
@@ -97,7 +178,6 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
     const imgData = ctx.getImageData(0, 0, w, h);
     const data = imgData.data;
 
-    // 1. Sample background reference color from top-left, top-right, and top-center if not manually picked
     let refR = 240,
       refG = 240,
       refB = 240;
@@ -129,7 +209,6 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
     const maxDistSq = maxDist * maxDist;
     const softBandSq = Math.pow(maxDist + feather * 12, 2);
 
-    // 2. Border-seeded BFS Flood Fill + global high-similarity chroma key
     const visited = new Uint8Array(w * h);
     const alphaMask = new Uint8Array(w * h);
     alphaMask.fill(255);
@@ -154,7 +233,6 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
       }
     };
 
-    // Seed along top, left, right, and bottom edges
     for (let x = 0; x < w; x++) {
       pushSeed(x, 0);
       pushSeed(x, h - 1);
@@ -184,7 +262,6 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
             alphaMask[np] = 0;
             queue[tail++] = np;
           } else if (dSq <= softBandSq) {
-            // Soft antialiased transition edge
             visited[np] = 1;
             const ratio = (Math.sqrt(dSq) - maxDist) / Math.max(1, feather * 12);
             alphaMask[np] = Math.min(255, Math.max(0, Math.round(ratio * 255)));
@@ -193,7 +270,6 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
       }
     }
 
-    // 3. Composite onto selected backdrop (Transparent or Pas Foto Red/Blue/Custom)
     const outCanvas = document.createElement('canvas');
     outCanvas.width = w;
     outCanvas.height = h;
@@ -217,11 +293,11 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
     const outFile = await dataUrlToFile(outDataUrl, `${baseName}-nobg.png`, 'image/png');
     setResultFile(outFile);
     setIsProcessing(false);
-    onLogActivity('AI Background Remover / Pas Foto', sourceFile.name);
+    onLogActivity('Background Remover / Pas Foto', sourceFile.name);
   };
 
   const handleCanvasClickPickColor = async (e: React.MouseEvent<HTMLImageElement>) => {
-    if (!isPickingColor || !sourceUrl) return;
+    if (!isPickingColor || !sourceUrl || mode !== 'fast') return;
     const imgEl = e.currentTarget;
     const rect = imgEl.getBoundingClientRect();
     const clickX = e.clientX - rect.left;
@@ -268,7 +344,7 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
                 Hapus Background & Ganti Latar Pas Foto Otomatis
               </h3>
               <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
-                Cocok untuk Pas Foto (Latar Merah `#DB1514` atau Biru `#0054A6`), foto produk UMKM, tanda tangan transparan, dan logo.
+                Mendukung Mode Cepat (latar polos / pas foto offline) & Mode AI Presisi (foto outdoor / ramai) dengan backdrop Merah `#DB1514` atau Biru `#0054A6`.
               </p>
               <div className="mt-6 flex flex-wrap justify-center gap-3">
                 <span className="rounded-xl bg-fuchsia-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm">
@@ -296,23 +372,25 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
                     {sourceFile?.name}
                   </span>
                 </div>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setIsPickingColor(!isPickingColor)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                      isPickingColor
-                        ? 'bg-fuchsia-600 text-white shadow-sm'
-                        : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                    }`}
-                  >
-                    <Pipette className="h-3.5 w-3.5" />
-                    <span>
-                      {isPickingColor
-                        ? 'Klik area background pada foto...'
-                        : 'Pilih Warna Background Manual'}
-                    </span>
-                  </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {mode === 'fast' && (
+                    <button
+                      type="button"
+                      onClick={() => setIsPickingColor(!isPickingColor)}
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                        isPickingColor
+                          ? 'bg-fuchsia-600 text-white shadow-sm'
+                          : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      <Pipette className="h-3.5 w-3.5" />
+                      <span>
+                        {isPickingColor
+                          ? 'Klik background foto...'
+                          : 'Pilih Warna Manual'}
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
@@ -324,7 +402,6 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
               </div>
 
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                {/* Original */}
                 <div className="flex flex-col items-center rounded-2xl border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/40">
                   <span className="mb-2 self-start rounded-md bg-slate-200/80 px-2 py-0.5 text-[11px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                     Foto Asli {isPickingColor && '(Klik warna latar)'}
@@ -339,21 +416,25 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
                   />
                 </div>
 
-                {/* Result */}
                 <div className="flex flex-col items-center rounded-2xl border border-slate-100 bg-checkerboard p-3 dark:border-slate-800">
                   <span className="mb-2 self-start rounded-md bg-fuchsia-600 px-2 py-0.5 text-[11px] font-bold text-white">
-                    Hasil Cutout / Pas Foto
+                    {mode === 'ai' ? 'Hasil AI Presisi' : 'Hasil Cutout / Pas Foto'}
                   </span>
-                  {resultUrl && (
+                  {resultUrl ? (
                     <img
                       src={resultUrl}
                       alt="Cutout Result"
                       className="max-h-[360px] w-auto rounded-xl object-contain shadow-sm"
                     />
+                  ) : (
+                    <p className="py-20 text-xs font-semibold text-slate-500">
+                      {mode === 'ai'
+                        ? 'Tekan "Proses dengan AI Presisi" di panel kanan.'
+                        : 'Memproses...'}
+                    </p>
                   )}
                 </div>
               </div>
-              <canvas ref={previewCanvasRef} className="hidden" />
             </div>
           )}
 
@@ -377,6 +458,80 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
             </h3>
 
             <div className="mt-5 space-y-5">
+              {/* Mode Switcher */}
+              <div>
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Mode Pemotongan
+                </label>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMode('fast')}
+                    className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition ${
+                      mode === 'fast'
+                        ? 'border-fuchsia-600 bg-fuchsia-50/70 text-fuchsia-800 dark:border-fuchsia-400 dark:bg-fuchsia-950/40 dark:text-fuchsia-200'
+                        : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1 text-xs font-extrabold">
+                      <Zap className="h-3.5 w-3.5" /> Cepat
+                    </span>
+                    <span className="text-[10px] opacity-75">Latar polos • Offline</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('ai')}
+                    className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition ${
+                      mode === 'ai'
+                        ? 'border-indigo-600 bg-indigo-50/70 text-indigo-800 dark:border-indigo-400 dark:bg-indigo-950/40 dark:text-indigo-200'
+                        : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1 text-xs font-extrabold">
+                      <Cpu className="h-3.5 w-3.5" /> AI Presisi
+                    </span>
+                    <span className="text-[10px] opacity-75">Foto ramai / outdoor</span>
+                  </button>
+                </div>
+              </div>
+
+              {mode === 'ai' && sourceFile && (
+                <div className="space-y-2.5 rounded-2xl border border-indigo-200 bg-indigo-50/60 p-3.5 dark:border-indigo-500/30 dark:bg-indigo-950/30">
+                  <button
+                    type="button"
+                    onClick={runAiPrecisionRemoval}
+                    disabled={isProcessing}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    <Cpu className="h-4 w-4" />
+                    <span>
+                      {isProcessing ? 'Memproses AI...' : aiCutoutUrl ? 'Proses Ulang AI' : 'Proses dengan AI Presisi'}
+                    </span>
+                  </button>
+                  {aiStatus && (
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                        {aiStatus}
+                      </p>
+                      {aiProgress > 0 && aiProgress < 100 && (
+                        <div className="h-1.5 overflow-hidden rounded-full bg-white/70 dark:bg-slate-800">
+                          <div
+                            className="h-full bg-indigo-600 transition-all"
+                            style={{ width: `${aiProgress}%` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {aiError && (
+                    <div className="flex items-start gap-2 rounded-xl bg-rose-50 p-2.5 text-[11px] font-medium text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{aiError}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Backdrop color presets */}
               <div>
                 <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -409,7 +564,6 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
                   ))}
                 </div>
 
-                {/* Custom Color Picker */}
                 <div className="mt-2.5 flex items-center gap-2">
                   <input
                     type="color"
@@ -426,37 +580,39 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
                 </div>
               </div>
 
-              {/* Tolerance slider */}
-              <div>
-                <div className="flex justify-between text-xs font-semibold">
-                  <span className="text-slate-700 dark:text-slate-300">Toleransi Pemotongan AI</span>
-                  <span className="font-mono text-fuchsia-600">{tolerance}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={5}
-                  max={85}
-                  value={tolerance}
-                  onChange={(e) => setTolerance(Number(e.target.value))}
-                  className="mt-2 h-1.5 w-full cursor-pointer accent-fuchsia-600"
-                />
-              </div>
+              {mode === 'fast' && (
+                <>
+                  <div>
+                    <div className="flex justify-between text-xs font-semibold">
+                      <span className="text-slate-700 dark:text-slate-300">Toleransi Pemotongan</span>
+                      <span className="font-mono text-fuchsia-600">{tolerance}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={5}
+                      max={85}
+                      value={tolerance}
+                      onChange={(e) => setTolerance(Number(e.target.value))}
+                      className="mt-2 h-1.5 w-full cursor-pointer accent-fuchsia-600"
+                    />
+                  </div>
 
-              {/* Edge Feathering */}
-              <div>
-                <div className="flex justify-between text-xs font-semibold">
-                  <span className="text-slate-700 dark:text-slate-300">Kehalusan Tepi Rambut (Feather)</span>
-                  <span className="font-mono text-fuchsia-600">{feather} px</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={8}
-                  value={feather}
-                  onChange={(e) => setFeather(Number(e.target.value))}
-                  className="mt-2 h-1.5 w-full cursor-pointer accent-fuchsia-600"
-                />
-              </div>
+                  <div>
+                    <div className="flex justify-between text-xs font-semibold">
+                      <span className="text-slate-700 dark:text-slate-300">Kehalusan Tepi (Feather)</span>
+                      <span className="font-mono text-fuchsia-600">{feather} px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={8}
+                      value={feather}
+                      onChange={(e) => setFeather(Number(e.target.value))}
+                      className="mt-2 h-1.5 w-full cursor-pointer accent-fuchsia-600"
+                    />
+                  </div>
+                </>
+              )}
 
               {resultUrl && resultFile && (
                 <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 dark:border-emerald-500/30 dark:bg-emerald-950/30">
@@ -492,4 +648,3 @@ export const BgRemoverTool: React.FC<BgRemoverToolProps> = ({
     </div>
   );
 };
-

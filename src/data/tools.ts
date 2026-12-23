@@ -3,11 +3,15 @@ import { ToolMetadata } from '../types';
 export const CATEGORY_INFO = {
   all: {
     label: 'Semua Fitur',
-    description: 'Seluruh 21+ perangkat produktivitas, AI Image, PDF, dan Media dalam satu workspace.'
+    description: 'Seluruh 27+ perangkat Personal OS, AI Image, PDF, Media, dan Produktivitas dalam satu aplikasi offline.'
+  },
+  personal: {
+    label: 'Personal & Daily OS',
+    description: 'Catatan cepat & snippet, tracker uang jajan 1-baris, focus timer, habit streak, dan dev toolkit.'
   },
   image: {
     label: 'Image & AI Studio',
-    description: 'AI Upscaler, penghapus background pas foto, kompresi pintar, OCR, dan batch editor.'
+    description: 'AI Upscaler, penghapus background AI & pas foto, sensor dokumen KTP, kompresi pintar, dan OCR.'
   },
   pdf: {
     label: 'PDF Powerhouse',
@@ -24,6 +28,78 @@ export const CATEGORY_INFO = {
 } as const;
 
 export const TOOLS: ToolMetadata[] = [
+  // ================= 0. PERSONAL & DAILY OS =================
+  {
+    id: 'quick-vault',
+    title: 'Quick Capture & Snippet Vault',
+    shortTitle: 'Quick Vault',
+    subtitle: 'Pengganti "chat WA ke diri sendiri" untuk simpan catatan cepat, link, snippet kode, dan prompt AI (offline).',
+    category: 'personal',
+    badge: 'Harian',
+    iconName: 'NotebookPen',
+    accent: 'from-violet-600 to-fuchsia-600',
+    accepts: ['text'],
+    outputs: ['text'],
+    keywords: ['catatan', 'notes', 'vault', 'snippet', 'prompt', 'link', 'simpan', 'wa diri sendiri', 'quick capture'],
+    popular: true
+  },
+  {
+    id: 'expense-tracker',
+    title: 'Tracker Uang Jajan 1-Baris & Split Bill',
+    shortTitle: 'Uang Jajan',
+    subtitle: 'Ketik natural "kopi 22k qris" langsung tercatat + hitung Jatah Aman Hari Ini, pengingat langganan, dan split bill WA.',
+    category: 'personal',
+    badge: '1-Baris',
+    iconName: 'Wallet',
+    accent: 'from-emerald-500 to-teal-600',
+    accepts: [],
+    outputs: ['text'],
+    keywords: ['uang', 'jajan', 'keuangan', 'pengeluaran', 'budget', 'langganan', 'split bill', 'jatah aman', 'kas'],
+    popular: true
+  },
+  {
+    id: 'focus-cockpit',
+    title: 'Focus Cockpit & Ambient Sound Mixer',
+    shortTitle: 'Focus Timer',
+    subtitle: '3 prioritas utama hari ini, Pomodoro / Deep Work timer dengan chime, dan mixer suara hujan/kafe/binaural offline.',
+    category: 'personal',
+    badge: 'Offline Audio',
+    iconName: 'Timer',
+    accent: 'from-indigo-500 to-blue-600',
+    accepts: [],
+    outputs: [],
+    keywords: ['fokus', 'focus', 'pomodoro', 'timer', 'deep work', 'ambient', 'suara hujan', 'brown noise', 'target harian'],
+    popular: true
+  },
+  {
+    id: 'life-tracker',
+    title: 'Habit Streak & "Kapan Terakhir...?"',
+    shortTitle: 'Habit & Rutin',
+    subtitle: 'Pantau streak kebiasaan harian 7 hari terakhir sekaligus pengingat berkala (oli motor, kos, bersihin laptop).',
+    category: 'personal',
+    badge: 'Streak',
+    iconName: 'CalendarCheck2',
+    accent: 'from-amber-500 to-orange-600',
+    accepts: [],
+    outputs: [],
+    keywords: ['habit', 'kebiasaan', 'streak', 'rutinitas', 'kapan terakhir', 'pengingat', 'oli motor', 'kos', 'maintenance'],
+    popular: true
+  },
+  {
+    id: 'dev-studio',
+    title: 'Dev & Campus Studio (JWT, Regex, Color, MD)',
+    shortTitle: 'Dev Studio',
+    subtitle: 'JWT Decoder aman lokal, Regex Tester preset Indonesia, Color & Tailwind Shades generator, serta Markdown → PDF.',
+    category: 'personal',
+    badge: 'Dev Kit',
+    iconName: 'Code2',
+    accent: 'from-slate-700 to-cyan-700',
+    accepts: ['text'],
+    outputs: ['text'],
+    keywords: ['dev', 'jwt', 'regex', 'nik', 'tailwind', 'color picker', 'markdown', 'preview', 'coding', 'token'],
+    popular: true
+  },
+
   // ================= 1. IMAGE & AI STUDIO =================
   {
     id: 'upscaler',
@@ -43,14 +119,28 @@ export const TOOLS: ToolMetadata[] = [
     id: 'bg-remover',
     title: 'AI Background Remover & Pas Foto',
     shortTitle: 'Hapus Background',
-    subtitle: 'Hapus latar belakang otomatis & ganti warna backdrop (Merah/Biru Pas Foto, Transparan, Custom).',
+    subtitle: 'Mode Cepat (Pas Foto latar polos) & Mode AI Presisi (foto ramai/outdoor) + ganti warna backdrop Merah/Biru.',
     category: 'image',
-    badge: 'Pas Foto',
+    badge: 'AI Baru',
     iconName: 'Eraser',
     accent: 'from-fuchsia-500 to-pink-600',
     accepts: ['image'],
     outputs: ['image'],
-    keywords: ['hapus background', 'remove bg', 'pas foto', 'latar merah', 'latar biru', 'transparan', 'png'],
+    keywords: ['hapus background', 'remove bg', 'pas foto', 'latar merah', 'latar biru', 'transparan', 'png', 'ai'],
+    popular: true
+  },
+  {
+    id: 'doc-redactor',
+    title: 'AI Privacy & Sensor Dokumen (KTP/Ijazah)',
+    shortTitle: 'Sensor Dokumen',
+    subtitle: 'Deteksi & sensor otomatis NIK, nomor HP, dan email lewat OCR atau blok/blur manual dengan sentuhan layar.',
+    category: 'image',
+    badge: 'Privasi AI',
+    iconName: 'EyeOff',
+    accent: 'from-rose-600 to-orange-600',
+    accepts: ['image'],
+    outputs: ['image'],
+    keywords: ['sensor', 'blur', 'ktp', 'ijazah', 'nik', 'redaction', 'privasi', 'watermark', 'sembunyikan'],
     popular: true
   },
   {
@@ -303,4 +393,3 @@ export const TOOLS: ToolMetadata[] = [
     keywords: ['password generator', 'uuid', 'sha256', 'base64', 'enkripsi', 'keamanan']
   }
 ];
-

@@ -1,11 +1,18 @@
-export type ToolCategory = 'all' | 'image' | 'pdf' | 'media' | 'productivity';
+export type ToolCategory = 'all' | 'personal' | 'image' | 'pdf' | 'media' | 'productivity';
 
 export type FileKind = 'image' | 'pdf' | 'video' | 'audio' | 'text' | 'any';
 
 export type ToolId =
+  // Personal & Daily OS
+  | 'quick-vault'
+  | 'expense-tracker'
+  | 'focus-cockpit'
+  | 'life-tracker'
+  | 'dev-studio'
   // Image & AI Studio
   | 'upscaler'
   | 'bg-remover'
+  | 'doc-redactor'
   | 'image-compressor'
   | 'image-converter'
   | 'image-editor'
@@ -62,4 +69,3 @@ export interface ActivityLogItem {
   fileName: string;
   timestamp: string;
 }
-

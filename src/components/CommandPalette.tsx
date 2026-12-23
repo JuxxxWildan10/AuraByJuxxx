@@ -73,7 +73,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/50 p-4 pt-20 backdrop-blur-xs animate-in fade-in duration-150">
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/50 p-3 pt-6 backdrop-blur-xs animate-in fade-in duration-150 sm:p-4 sm:pt-20"
+      onClick={onClose}
+    >
       <div
         className="w-full max-w-2xl overflow-hidden rounded-3xl border border-slate-200/80 bg-white/95 shadow-2xl backdrop-blur-xl dark:border-slate-800 dark:bg-slate-900/95"
         onClick={(e) => e.stopPropagation()}
@@ -86,7 +89,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Ketik fitur yang dicari... (misal: upscale, pas foto, merge pdf, kompres, qr)"
+            placeholder="Ketik 27+ fitur... (misal: catatan, jajan, fokus, habit, sensor ktp, pas foto, pdf, dev)"
             className="w-full bg-transparent text-sm font-medium text-slate-900 placeholder-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder-slate-500"
           />
           {query && (
@@ -101,6 +104,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <kbd className="hidden rounded-lg border border-slate-200 bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-500 sm:inline-block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
             ESC
           </kbd>
+          <button
+            type="button"
+            onClick={onClose}
+            className="shrink-0 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 sm:hidden dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+          >
+            Tutup
+          </button>
         </div>
 
         {/* Quick suggestions chips */}
@@ -108,7 +118,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <span className="text-[11px] font-semibold text-slate-400 mr-1 flex items-center gap-1">
             <Sparkles className="h-3 w-3 text-indigo-500" /> Cepat:
           </span>
-          {['upscale', 'pas foto', 'gabung pdf', 'kompres', 'tanda tangan', 'qr code', 'mp3', 'json'].map(
+          {['catatan', 'jajan', 'fokus', 'habit', 'sensor ktp', 'pas foto', 'gabung pdf', 'dev'].map(
             (chip) => (
               <button
                 key={chip}
@@ -123,7 +133,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         </div>
 
         {/* Results list */}
-        <div className="max-h-[380px] overflow-y-auto p-3">
+        <div className="max-h-[55vh] overflow-y-auto p-3 sm:max-h-[380px]">
           {filteredTools.length === 0 ? (
             <div className="py-12 text-center">
               <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">

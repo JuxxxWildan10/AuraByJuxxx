@@ -1,55 +1,45 @@
-# Aura By Juxxx — All-in-One AI Image Upscaler, PDF Powerhouse & Productivity Suite
+# Aura By Juxxx v2.0 — 27-in-1 Personal Super App (Offline PWA)
 
-Platform web multiguna **21-in-1** karya **Juxxx** dengan arsitektur **100% Client-Side Local Processing** (tanpa biaya server, privasi dokumen aman, dan siap di-deploy ke **Vercel** dalam 1 klik).
+Platform aplikasi personal **27-in-1** karya **Juxxx** dengan arsitektur **100% Client-Side Local-First & Offline PWA** — dapat dipasang di layar utama HP Android/iOS maupun desktop seperti aplikasi native tanpa biaya server dan privasi data terjaga.
 
-## Daftar 21 Fitur Utama
-1. **Image & AI Studio (6 Fitur):**
-   - AI Image Upscaler & Enhancer (2x & 4x Ultra HD + Before/After Split Slider)
-   - AI Background Remover & Pas Foto Studio (Merah `#DB1514`, Biru `#0054A6`, Transparan PNG)
-   - Smart Batch Image Compressor (WebP/JPG + Unduh `.ZIP`)
-   - Batch Image Converter (`PNG`, `JPG`, `WebP`, `ICO`, `SVG`)
-   - Resize, Crop & Watermark Studio (Preset Pas Foto 3×4, 4×6, Instagram, YouTube)
-   - AI OCR — Image to Text Extractor (Bahasa Indonesia & Inggris via Tesseract.js)
-2. **PDF Powerhouse (6 Fitur):**
-   - Merge & Split PDF
-   - Compress & Optimize PDF
-   - Konversi PDF 2 Arah (`Gambar ↔ PDF`, `PDF → Word .DOC`, `Teks → PDF`)
-   - Organize, Rotate & Nomor Halaman Otomatis PDF
-   - E-Sign & Stamp PDF (Kanvas Tanda Tangan Digital Interaktif)
-   - Protect, Watermark & Metadata PDF
-3. **Audio, Video & Media Studio (4 Fitur):**
-   - Video to Audio WAV Extractor & Gain Booster + Waveform Visualizer
-   - Video Compressor & Trimmer (WhatsApp/Discord Ready)
-   - Video to Animated GIF89a Maker
-   - Screen & Voice Studio Recorder
-4. **Daily Productivity & Data Tools (5 Fitur):**
-   - QR Code Studio (URL, Wi-Fi Auto-Connect, WhatsApp Direct Chat + Custom Badge Logo)
-   - Text Analyzer, Case Converter & Side-by-Side Diff Checker
-   - Data Studio (`JSON ↔ CSV ↔ Excel .XLS`)
-   - Unit, Currency & World Timezone Meeting Planner
-   - Cryptographic Password, UUID v4, Base64 & SHA-256 Generator
+## Daftar 27 Fitur Utama
+
+### 0. Personal & Daily OS (5 Fitur Baru v2.0)
+- **Quick Capture & Snippet Vault** — catatan cepat, link otomatis, potongan kode & prompt AI (offline)
+- **Tracker Uang Jajan 1-Baris & Split Bill** — parser natural (`kopi 22k qris`), hitung *Jatah Aman Hari Ini*, langganan bulanan, & ringkasan patungan WA
+- **Focus Cockpit & Ambient Sound Mixer** — Top 3 target harian, timer Pomodoro/Deep Work + chime, serta 4 suara ambient Web Audio API offline
+- **Habit Streak & "Kapan Terakhir...?"** — tracker kebiasaan 7 hari + countdown perawatan rutin (oli motor, kos, laptop)
+- **Dev & Campus Studio** — JWT Decoder lokal, Regex Tester preset Indonesia, Color & Tailwind Shades generator, serta Markdown → Print PDF
+
+### 1. Image & AI Studio (7 Fitur)
+- **AI Image Upscaler & Enhancer** (2x & 4x + Before/After Slider)
+- **AI Background Remover & Pas Foto** — **Mode Cepat** (pas foto latar polos offline) & **Mode AI Presisi** (neural segmentation untuk foto outdoor/ramai)
+- **AI Privacy & Sensor Dokumen (KTP/Ijazah)** *(Baru v2.0)* — deteksi otomatis NIK/HP/Email via OCR + kotak sensor manual touch/mouse (Pixelate, Blur, Solid)
+- **Smart Batch Image Compressor** (WebP/JPG + `.ZIP`)
+- **Batch Image Converter** (`PNG`, `JPG`, `WebP`, `ICO`, `SVG`)
+- **Resize, Crop & Watermark Studio**
+- **AI OCR — Image to Text Extractor** (Tesseract.js)
+
+### 2. PDF Powerhouse (6 Fitur)
+- Merge & Split PDF, Compress PDF, Konversi 2 Arah (`Gambar ↔ PDF`, `PDF → Word`), Organize/Rotate/Nomor Halaman, E-Sign & Stamp, Protect/Watermark/Metadata
+
+### 3. Audio, Video & Media Studio (4 Fitur)
+- Video to Audio WAV Extractor, Video Compressor & Trimmer, Video to GIF89a, Screen & Voice Recorder
+
+### 4. Daily Productivity & Data Tools (5 Fitur)
+- QR Code Studio, Text Analyzer & Diff Checker, Data Studio (`JSON ↔ CSV ↔ Excel`), Unit/Currency/Timezone, Password/Hash/UUID Generator
 
 ---
 
-## Cara Deploy ke Vercel
+## Install ke HP (PWA Offline) & Backup Data
+- **Android (Chrome):** Buka situs → tap menu **⋮** → **Install app / Tambahkan ke layar utama**.
+- **iPhone (Safari):** Buka situs → tap **Bagikan (Share)** → **Tambah ke Layar Utama**.
+- **Backup & Restore:** Tap tombol **Backup & App** (desktop) atau tab **App** di navigasi bawah (HP) untuk export/restore seluruh data personal ke file `.json`.
 
-### Cara 1: Melalui GitHub + Dashboard Vercel (Disarankan)
-1. Push folder proyek ini ke repositori GitHub Anda:
-   ```bash
-   git init
-   git add .
-   git commit -m "feat: initial release AuraTools 21-in-1 studio"
-   git branch -M main
-   git remote add origin https://github.com/USERNAME/REPO.git
-   git push -u origin main
-   ```
-2. Buka [vercel.com/new](https://vercel.com/new) dan pilih repositori GitHub Anda.
-3. Vercel akan otomatis membaca file `vercel.json` (`Framework: Vite`, `Build Command: npm run build`, `Output Directory: dist`).
-4. Klik **Deploy** — aplikasi langsung online!
-
-### Cara 2: Deploy Langsung dari Terminal (Vercel CLI)
-Jalankan perintah berikut di terminal pada folder `d:\WEB MULTIGUNA`:
+## Pengembangan & Deploy ke Vercel
 ```bash
+npm install
+npm run dev      # server lokal
+npm run build    # build produksi + generate sw.js & manifest.webmanifest
 npx vercel --prod
 ```
-
