@@ -89,7 +89,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Ketik 27+ fitur... (misal: catatan, jajan, fokus, habit, sensor ktp, pas foto, pdf, dev)"
+            placeholder="Ketik 28+ fitur... (misal: strava, catatan, jajan, fokus, habit, sensor ktp, pdf, dev)"
             className="w-full bg-transparent text-sm font-medium text-slate-900 placeholder-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder-slate-500"
           />
           {query && (
@@ -118,7 +118,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <span className="text-[11px] font-semibold text-slate-400 mr-1 flex items-center gap-1">
             <Sparkles className="h-3 w-3 text-indigo-500" /> Cepat:
           </span>
-          {['catatan', 'jajan', 'fokus', 'habit', 'sensor ktp', 'pas foto', 'gabung pdf', 'dev'].map(
+          {['strava', 'catatan', 'jajan', 'fokus', 'habit', 'sensor ktp', 'pas foto', 'gabung pdf'].map(
             (chip) => (
               <button
                 key={chip}

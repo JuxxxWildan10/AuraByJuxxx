@@ -10,8 +10,11 @@ import {
   AlertCircle,
   Sun,
   Moon,
-  HardDrive
+  HardDrive,
+  Footprints,
+  ExternalLink
 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import {
   exportAllPersonalData,
   getStorageUsageBytes,
@@ -80,7 +83,7 @@ export const BackupAndInstallModal: React.FC<BackupAndInstallModalProps> = ({
               Aplikasi Personal & Backup Data
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Aura By Juxxx v2.0 • 100% Local-First Offline PWA
+              Aura By Juxxx v2.5 • 28-in-1 Local-First App
             </p>
           </div>
           <button
@@ -125,31 +128,51 @@ export const BackupAndInstallModal: React.FC<BackupAndInstallModalProps> = ({
               <span>Install ke HP (Seperti Aplikasi Native)</span>
             </div>
 
-            {isStandalone ? (
+            {Capacitor.isNativePlatform() ? (
+              <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-4 w-4" />
+                <span>Berjalan sebagai Aplikasi Android Native (APK)</span>
+              </div>
+            ) : isStandalone ? (
               <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="h-4 w-4" />
                 <span>Sudah terinstall & berjalan sebagai Aplikasi Standalone!</span>
               </div>
-            ) : installPrompt ? (
-              <button
-                type="button"
-                onClick={onInstallClick}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-3 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
-              >
-                <Download className="h-4 w-4" />
-                <span>Install Aura ke Layar Utama</span>
-              </button>
             ) : (
-              <div className="space-y-1.5 text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
-                <p>
-                  <strong>Android (Chrome):</strong> Tap menu <strong>⋮</strong> di kanan atas → pilih{' '}
-                  <strong>Tambahkan ke layar utama</strong> / <strong>Install app</strong>.
-                </p>
-                <p>
-                  <strong>iPhone (Safari):</strong> Tap tombol <strong>Bagikan (Share)</strong> → pilih{' '}
-                  <strong>Tambah ke Layar Utama (Add to Home Screen)</strong>.
-                </p>
-              </div>
+              <>
+                {installPrompt ? (
+                  <button
+                    type="button"
+                    onClick={onInstallClick}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-3 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>Install Aura (Web App)</span>
+                  </button>
+                ) : (
+                  <div className="space-y-1.5 text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
+                    <p>
+                      <strong>Android (Chrome):</strong> Tap menu <strong>⋮</strong> →{' '}
+                      <strong>Tambahkan ke layar utama</strong>.
+                    </p>
+                    <p>
+                      <strong>iPhone (Safari):</strong> Tap <strong>Bagikan (Share)</strong> →{' '}
+                      <strong>Tambah ke Layar Utama</strong>.
+                    </p>
+                  </div>
+                )}
+
+                <a
+                  href="https://github.com/JuxxxWildan10/AuraByJuxxx/releases/tag/latest-apk"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-rose-600 py-3 text-xs font-extrabold text-white shadow-sm hover:opacity-95"
+                >
+                  <Footprints className="h-4 w-4" />
+                  <span>Unduh APK Android (Native + GPS)</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </>
             )}
           </div>
 

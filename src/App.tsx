@@ -20,7 +20,8 @@ import {
   CalendarCheck2,
   NotebookPen,
   WifiOff,
-  HardDrive
+  HardDrive,
+  Footprints
 } from 'lucide-react';
 import {
   ActivityLogItem,
@@ -44,6 +45,7 @@ import {
 } from './utils/personalStorage';
 
 // Personal & Daily OS Tools
+import { RunTrackerTool } from './tools/personal/RunTrackerTool';
 import { QuickVaultTool } from './tools/personal/QuickVaultTool';
 import { ExpenseTrackerTool } from './tools/personal/ExpenseTrackerTool';
 import { FocusCockpitTool } from './tools/personal/FocusCockpitTool';
@@ -81,11 +83,11 @@ import { UnitConverterTool } from './tools/productivity/UnitConverterTool';
 import { SecurityTools } from './tools/productivity/SecurityTools';
 
 const DEFAULT_PINNED: ToolId[] = [
+  'run-tracker',
   'quick-vault',
   'expense-tracker',
   'focus-cockpit',
   'bg-remover',
-  'pdf-merge-split',
   'doc-redactor'
 ];
 
@@ -213,7 +215,7 @@ export function App() {
         window.history.pushState({}, '', url.toString());
       }
     } else {
-      document.title = 'Aura By Juxxx — 27-in-1 Personal Super App & Studio';
+      document.title = 'Aura By Juxxx — 28-in-1 Personal Super App & Studio';
       if (url.searchParams.has('tool')) {
         url.searchParams.delete('tool');
         window.history.pushState({}, '', url.toString());
@@ -320,6 +322,13 @@ export function App() {
 
     switch (activeToolId) {
       // 0. Personal & Daily OS
+      case 'run-tracker':
+        return (
+          <RunTrackerTool
+            onContinueToTool={handleContinueToTool}
+            onLogActivity={handleLogActivity}
+          />
+        );
       case 'quick-vault':
         return <QuickVaultTool />;
       case 'expense-tracker':
@@ -422,7 +431,7 @@ export function App() {
                   Aura <span className="bg-gradient-to-r from-indigo-600 to-fuchsia-600 bg-clip-text text-transparent dark:from-indigo-400 dark:to-fuchsia-400">By Juxxx</span>
                 </span>
                 <span className="hidden rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-600 sm:inline-block dark:bg-indigo-950/80 dark:text-indigo-300">
-                  27-in-1 App
+                  28-in-1 App
                 </span>
               </div>
               <p className="hidden text-[11px] font-medium text-slate-500 sm:block dark:text-slate-400">
@@ -440,7 +449,7 @@ export function App() {
             >
               <span className="flex items-center gap-2 truncate">
                 <Search className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
-                <span className="truncate">Cari 27+ fitur (Vault, Jajan, Fokus, KTP, PDF)...</span>
+                <span className="truncate">Cari 28+ fitur (Strava, Vault, Jajan, Fokus, KTP)...</span>
               </span>
               <kbd className="ml-2 hidden shrink-0 items-center gap-0.5 rounded-lg border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-slate-500 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
                 <Command className="h-2.5 w-2.5" /> K
@@ -581,6 +590,29 @@ export function App() {
                   </span>
                 </button>
               </div>
+              {/* Aura Run Quick Banner */}
+              <button
+                type="button"
+                onClick={() => handleOpenTool('run-tracker')}
+                className="flex w-full items-center justify-between gap-3 rounded-3xl bg-gradient-to-r from-orange-500 via-rose-500 to-pink-600 p-4 text-left text-white shadow-md transition hover:opacity-95 sm:px-6"
+              >
+                <div className="flex min-w-0 items-center gap-3.5">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm">
+                    <Footprints className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-extrabold">
+                      Aura Run & Ride (GPS ala Strava)
+                    </p>
+                    <p className="truncate text-xs text-orange-100">
+                      7 hari terakhir: <strong>{summary.weeklyRunKm.toFixed(2)} km</strong> • {summary.totalRuns} sesi tersimpan
+                    </p>
+                  </div>
+                </div>
+                <span className="shrink-0 rounded-xl bg-white px-3.5 py-2 text-xs font-extrabold text-rose-600 shadow-xs">
+                  Mulai
+                </span>
+              </button>
             </section>
 
             {/* Hero & Category Filter Section */}
@@ -588,7 +620,7 @@ export function App() {
               <div className="max-w-3xl space-y-3">
                 <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200/80 bg-indigo-50/80 px-3 py-1 text-[11px] font-bold text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-950/60 dark:text-indigo-300">
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>Aura By Juxxx v2.0 • 27-in-1 Offline Super App</span>
+                  <span>Aura By Juxxx v2.5 • 28-in-1 Android APK & Offline App</span>
                 </div>
                 <h1 className="text-xl font-extrabold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
                   Satu Aplikasi Personal untuk{' '}
@@ -688,7 +720,7 @@ export function App() {
                     </div>
                   ))}
                 </div>
-              </section>
+            </section>
             )}
 
             {/* Main Tool Catalog Bento Grid */}
@@ -791,7 +823,7 @@ export function App() {
                     </div>
                   ))}
                 </div>
-              </section>
+            </section>
             )}
           </div>
         ) : (
@@ -900,7 +932,7 @@ export function App() {
       <footer className="hidden border-t border-slate-200/70 bg-white/60 py-6 text-center text-xs text-slate-500 md:block dark:border-slate-800/80 dark:bg-slate-900/40 dark:text-slate-400">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 sm:flex-row sm:px-6 lg:px-8">
           <p className="font-semibold">
-            <strong className="text-slate-800 dark:text-slate-200">Aura By Juxxx v2.0</strong> — 27-in-1 Personal Super App (Offline PWA)
+            <strong className="text-slate-800 dark:text-slate-200">Aura By Juxxx v2.5</strong> — 28-in-1 Personal Super App (Android APK & Offline)
           </p>
           <p>
             Tekan <kbd className="rounded border px-1.5 py-0.5 font-mono text-[10px]">Ctrl + K</kbd> untuk membuka Command Palette kapan saja

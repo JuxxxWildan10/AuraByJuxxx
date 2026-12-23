@@ -4,6 +4,7 @@ export type FileKind = 'image' | 'pdf' | 'video' | 'audio' | 'text' | 'any';
 
 export type ToolId =
   // Personal & Daily OS
+  | 'run-tracker'
   | 'quick-vault'
   | 'expense-tracker'
   | 'focus-cockpit'

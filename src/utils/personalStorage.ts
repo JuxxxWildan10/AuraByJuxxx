@@ -3,6 +3,8 @@ export const STORAGE_KEYS = {
   EXPENSES: 'aura-v2-expenses',
   FOCUS: 'aura-v2-focus',
   LIFE: 'aura-v2-life',
+  RUNS: 'aura-v2-runs',
+  RUN_ACTIVE: 'aura-v2-run-active',
   PINNED: 'auratools-pinned',
   THEME: 'auratools-theme'
 } as const;
@@ -151,6 +153,8 @@ export interface PersonalSummary {
   habitsTotal: number;
   overdueMaintCount: number;
   vaultCount: number;
+  weeklyRunKm: number;
+  totalRuns: number;
 }
 
 export function getPersonalSummary(): PersonalSummary {
@@ -209,6 +213,20 @@ export function getPersonalSummary(): PersonalSummary {
     return elapsedDays >= m.intervalDays;
   }).length;
 
+  // Runs (Aura Run)
+  const runData = readStorage<{
+    activities?: Array<{ startedAt: string; distanceMeters: number }>;
+  }>(STORAGE_KEYS.RUNS, {});
+  const activities = Array.isArray(runData.activities) ? runData.activities : [];
+  const totalRuns = activities.length;
+  const sevenDaysAgoMs = Date.now() - 7 * 86400000;
+  const weeklyRunKm = activities
+    .filter((a) => {
+      const ts = new Date(a.startedAt).getTime();
+      return !Number.isNaN(ts) && ts >= sevenDaysAgoMs;
+    })
+    .reduce((sum, a) => sum + (Number(a.distanceMeters) || 0) / 1000, 0);
+
   return {
     safeDailyBudget,
     monthSpent,
@@ -219,7 +237,9 @@ export function getPersonalSummary(): PersonalSummary {
     habitsDoneToday,
     habitsTotal,
     overdueMaintCount,
-    vaultCount
+    vaultCount,
+    weeklyRunKm,
+    totalRuns
   };
 }
 

@@ -3,11 +3,11 @@ import { ToolMetadata } from '../types';
 export const CATEGORY_INFO = {
   all: {
     label: 'Semua Fitur',
-    description: 'Seluruh 27+ perangkat Personal OS, AI Image, PDF, Media, dan Produktivitas dalam satu aplikasi offline.'
+    description: 'Seluruh 28+ perangkat Personal OS, Aura Run GPS, AI Image, PDF, Media, dan Produktivitas dalam satu aplikasi offline.'
   },
   personal: {
     label: 'Personal & Daily OS',
-    description: 'Catatan cepat & snippet, tracker uang jajan 1-baris, focus timer, habit streak, dan dev toolkit.'
+    description: 'GPS olahraga ala Strava, catatan cepat & snippet, tracker uang jajan 1-baris, focus timer, habit streak, dan dev toolkit.'
   },
   image: {
     label: 'Image & AI Studio',
@@ -29,6 +29,20 @@ export const CATEGORY_INFO = {
 
 export const TOOLS: ToolMetadata[] = [
   // ================= 0. PERSONAL & DAILY OS =================
+  {
+    id: 'run-tracker',
+    title: 'Aura Run & Ride Tracker (GPS ala Strava)',
+    shortTitle: 'Aura Run',
+    subtitle: 'Lacak lari, jalan, & sepeda dengan GPS live, peta rute, pace per km, export .GPX, dan Kartu Story PNG transparan.',
+    category: 'personal',
+    badge: 'GPS Strava',
+    iconName: 'Footprints',
+    accent: 'from-orange-500 to-rose-600',
+    accepts: [],
+    outputs: ['image', 'text'],
+    keywords: ['strava', 'lari', 'run', 'jogging', 'sepeda', 'ride', 'jalan', 'gps', 'pace', 'olahraga', 'gpx', 'rute'],
+    popular: true
+  },
   {
     id: 'quick-vault',
     title: 'Quick Capture & Snippet Vault',

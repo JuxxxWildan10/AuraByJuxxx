@@ -27,6 +27,7 @@ import {
   CalendarCheck2,
   Code2,
   EyeOff,
+  Footprints,
   Wrench
 } from 'lucide-react';
 
@@ -47,6 +48,8 @@ export const ToolIcon: React.FC<ToolIconProps> = ({ name, className = 'w-5 h-5' 
       return <CalendarCheck2 className={className} />;
     case 'Code2':
       return <Code2 className={className} />;
+    case 'Footprints':
+      return <Footprints className={className} />;
     case 'EyeOff':
       return <EyeOff className={className} />;
     case 'Sparkles':
